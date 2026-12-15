@@ -89,3 +89,45 @@ KnownDLLs desta máquina (Windows 11) não incluem nenhuma delas.
 - Hookar o `Present` real (via device dummy, vtable) e não o device do jogo, para ficar depois de qualquer pós-processo de patch (lição do CoC). Hoje sem patch, o cuidado vale só se um for instalado.
 - A pasta GOG usa **msvcr71.dll** local: o `.asi` não deve depender do CRT do jogo (linkar estático).
 - Antes de instalar qualquer loader: backup da pasta (`build/backup/`), igual ao CoC.
+
+## 0.4 Entrada, vídeo, áudio e pacotes de dados (#11)
+
+Método: imports do `game.exe`, strings do binário e primeiros bytes dos `.pak`. Sem executar o jogo, sem decompilar.
+
+### Entrada — observado / [hipótese]
+
+- **DirectInput 8** (`DINPUT8.dll!DirectInput8Create`, import estático) — observado. Mesmo caso do CoC: hookar `DirectInput8Create`/`GetDeviceState` é viável, e um `dinput8.dll` local também carrega (0.3).
+- Também usa `GetKeyboardState` e `ClipCursor` (USER32) — observado. **[hipótese]** teclado/mouse por DirectInput no gameplay e Win32 em menus/diálogos; qual caminho cada tela usa fica para a Fase 5+ (controles).
+- Sem `XInput`, sem `RawInput`, sem `joyGetPos`: **gamepad provavelmente só via DirectInput** [hipótese].
+- Mouse com `ClipCursor`: a janela do jogo precisa de foco, como no CoC.
+
+### Vídeo — observado / [hipótese]
+
+- A string `.bik` está no binário e **não há `binkw32.dll`** nem import de Bink → **[hipótese]** Bink linkado estático (vídeos `.bik`, provavelmente dentro de `game.pak`; não há `.bik` solto na pasta). Intro: `logo\logo_frogwares.jpg` e `logo_ageia.jpg` são imagens, não vídeo.
+- Risco Wine/Winlator (standalone): Bink é decodificado em software dentro do exe, então **a priori não depende de codec do sistema** (ao contrário do WMV do CoC). Confirmar só na Q1. **[hipótese]**
+- Sem `quartz`/`wmvcore`/`msvfw32` nos imports ou strings → nenhum codec do Windows envolvido — observado.
+
+### Áudio — observado / [hipótese]
+
+- `DSOUND.dll` importada só por ordinal `#11` [hipótese: `DirectSoundCreate8`]: **DirectSound** direto, sem XAudio/OpenAL — observado que não há outras libs de áudio.
+- Dados de som são **Ogg Vorbis** (`OggS`/`vorbis` no exe; `sounds*.pak` começam com `OggS`) decodificados no próprio exe (sem `ogg.dll`/`vorbis.dll`) — observado. Strings `fmod` existem (provável nome de chave de config, não biblioteca) [hipótese].
+- No Wine: DirectSound funciona via `dsound` do Wine; sem risco conhecido.
+
+### Física
+
+- **NVIDIA PhysX 2.8.4.9** pelo `PhysXLoader.dll` do sistema (`C:\Windows\SysWOW64`) — observado. Precisa estar instalado; no Winlator seria preciso levar essa DLL no prefixo [hipótese de risco].
+
+### Pacotes de dados (`000\*.pak`) — observado
+
+| Arquivo | Tamanho | Cabeçalho | Leitura |
+|---|---|---|---|
+| `game.pak` | 141 MB | `01 63 63 01 00 A0 C1 05 00 78 DA…` | blocos zlib (`78 DA`), com prefixo de tamanho; formato próprio [hipótese] |
+| `en.pak` (e `de/fr/it/pl/ru`) | 9–15 MB | `01 …  78 DA…` | idem: texto/localização comprimido |
+| `texture.pak` | 1,6 GB | `DDS ` (`44 44 53 20`) | **DDS concatenados** (sem compressão extra); `texture3d.pak` provavelmente idem |
+| `sounds*.pak` | 150–195 MB | `OggS` | **Oggs concatenados** |
+
+O texto de interface (para legendas/HUD no mod) vem dos `<lang>.pak`; formato interno ainda não descompactado. Não é necessário abrir os paks para o mod (hooks em runtime); só para ler textos/mapas de render, se for preciso.
+
+### Conclusão
+
+Entrada hookável por DirectInput8; vídeo Bink interno (sem dependência de codec do Windows); áudio DirectSound+Ogg; paks próprios. Nenhum bloqueio para o mod PC. Pendências confirmadas só no jogo rodando: onde o `.bik` fica, que telas leem teclado por Win32.
