@@ -81,6 +81,8 @@ O `shvr.log` passou a ter, a cada segundo: linha `s:` (FPS, menor/maior tempo de
 
 ### Para a #19
 
-Eixos, mão e escala não foram analisados. Não há marcação de quando houve inventário, diálogo ou cutscene, então o efeito dessas telas no log segue em aberto.
+Eixos, mão e escala não foram analisados.
+
+[relato] A sessão teve diálogo e cutscene; o inventário não foi aberto. Os horários não foram anotados. Como houve uma só câmera, um só chamador por quadro e FOV constante a sessão inteira, diálogo e cutscene usaram a mesma câmera e o mesmo FOV. Candidatos a troca de plano, não confirmados [hipótese]: salto de posição em 19:57:26–28 e um segundo sem CamSet em 19:58:19.
 
 Logs: `build/logs/shvr-sessao3.log` e `game-sessao3.log` (locais, fora do git).
