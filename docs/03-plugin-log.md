@@ -77,7 +77,7 @@ O `shvr.log` passou a ter, a cada segundo: linha `s:` (FPS, menor/maior tempo de
 ### Engasgos de quadro
 
 - Segundos com algum quadro > 25 ms: 35 de 65 em gameplay, 2 de 15 no menu. Muitos têm mínimo ~2 ms e máximo ~29 ms. Causa **não identificada**: não houve medição sem o mod.
-- [relato] O usuário notou "lag" na imagem do olho esquerdo e ficou um pouco enjoado. O plugin não desenha nada nem separa olhos; a forma de visualização na sessão não foi registrada.
+- [relato] O usuário notou "lag" na imagem do olho esquerdo e ficou um pouco enjoado. O plugin não desenha nada nem separa olhos. A sessão foi vista pelo Virtual Desktop no Quest 2, então os tempos de quadro acima foram medidos com o streaming ligado. [hipótese] O atraso em um olho vem do streaming ou do headset.
 
 ### Para a #19
 
