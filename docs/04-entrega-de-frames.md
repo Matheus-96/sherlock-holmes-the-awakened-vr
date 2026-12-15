@@ -35,18 +35,22 @@ Código: `src/shvr/xr.cpp`. O XR inicia na primeira chamada de `Direct3DCreate9`
 
 Logs: `build/logs/shvr-sessao6-9on12.log`, `shvr-sessao7-semheadset.log` e `shvr-saida-*.log` (locais, fora do git).
 
-### No headset — **não testado**
+### No headset — observado (2026-12-15, Quest 2 + Virtual Desktop, ~1 min)
 
-Roteiro (Virtual Desktop conectado, `Mode=2`, F11 antes de cada passo):
+[relato] "Rodou bem". O usuário não comentou cores, brilho nem conforto; não houve marcas F11.
 
-1. Abrir o jogo e olhar para a frente no menu. A imagem do jogo deve aparecer numa tela plana no headset. F10 reposiciona.
-2. Conferir se cores e brilho parecem iguais aos do monitor.
-3. Carregar um save e andar por ~1 min.
-4. Abrir o inventário e fechar.
-5. Sair pelo menu do jogo e conferir no Gerenciador de Tarefas se o `game.exe` sumiu.
+| Item | Valor |
+|---|---|
+| Sessão | chegou ao estado 5 (FOCUSED); swapchain 1280x1024, formato 91, 3 imagens |
+| Quadro XR | período médio 16,71 ms (**60 Hz**); 600 de 600 com imagem depois do início |
+| **Custo da ponte** | **14,6 a 26,8 ms por quadro** (médias de 375 quadros), contra ~0,5 ms sem a cópia |
+| **FPS do jogo** | em gameplay, quase sempre **30 a 60** (75 sem headset) |
+| Saída | `ExitProcess(0)`, `xrDestroySession` = 0, `xrDestroyInstance` = 0; nenhum `game.exe` depois |
 
-Se nada aparecer no headset, repetir o passo 1 com `TestColor=1`: tela laranja indica que a entrega funciona e a falha está na captura.
+- A rota está provada: o quadro do jogo chega ao headset (critério de aceite da #20).
+- O custo da cópia inviabiliza a rota como está. [hipótese] A thread do jogo espera a cada quadro: fence da cópia anterior, `xrWaitSwapchainImage` ou o lock dividido com o `xrEndFrame`. Medir cada espera em separado na #21.
+- A taxa foi 60 Hz (na 2.1 foi 120 Hz; o alvo é 72). [hipótese] Segue o ajuste do app Virtual Desktop.
 
-A medir no log: formato do swapchain, custo da ponte com a cópia, taxa do headset, período dos quadros XR, `Present` diferente de `S_OK` (perda do device em tela cheia exclusiva) e o encerramento (`xrDestroySession`/`xrDestroyInstance`).
+Log: `build/logs/shvr-sessao8-headset.log` (local, fora do git).
 
-Fica para a #21: painel curvo, gamma e taxa (72 Hz).
+Fica para a #21: custo da ponte e FPS, engasgos, painel curvo, gamma e taxa (72 Hz).
