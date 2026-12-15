@@ -430,7 +430,12 @@ void Deliver() {
         Log("xr: recurso desembrulhado %llux%u DXGI %d", rd.Width, rd.Height, rd.Format);
     }
     bool copied = false;
-    if (g_mode == 2 && EnsureSwapchain(rd)) copied = CopyToSwapchain(res.Get());
+    if (g_mode == 2 && EnsureSwapchain(rd)) {
+        // acquire/release nao correm junto com o xrEndFrame da thread XR
+        EnterCriticalSection(&g_lock);
+        copied = CopyToSwapchain(res.Get());
+        LeaveCriticalSection(&g_lock);
+    }
     // A fence diz ao 9On12 quando a fila terminou de ler o recurso.
     g_queue->Signal(g_fence.Get(), ++g_fenceValue);
     ID3D12Fence* fences[] = {g_fence.Get()};
