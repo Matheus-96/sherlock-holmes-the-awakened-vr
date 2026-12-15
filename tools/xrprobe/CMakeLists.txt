@@ -1,0 +1,3 @@
+add_executable(xrprobe xrprobe.cpp)
+target_compile_definitions(xrprobe PRIVATE XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11 NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(xrprobe PRIVATE OpenXR::openxr_loader d3d11 dxgi)
