@@ -154,10 +154,14 @@ Fonte: **relato do usuário** (conhecimento do jogo, não medido nem visto por m
 - Com 1ª pessoa jogável **e** cutscenes no motor, o **estéreo real (nível C) é possível** em gameplay e cutscenes; a 3ª pessoa precisa decidir se a cabeça controla a câmera de 3ª (provável: só 1ª pessoa em VR, 3ª como opção de tela de cinema).
 - HUD/inventário/inspeção 2D → camada de painel separada desde o começo (lição "HUD e legendas" do CoC).
 
+### Respostas adicionais do usuário — [relato]
+
+- **Diálogos:** a câmera **não é fixa**; muda conforme **quem fala** (cortes entre planos por falante). Implicação [hipótese]: a câmera é tomada pelo script durante o diálogo, igual às cutscenes; estéreo real é possível, mas cortes bruscos pedem conforto (sem rotação forçada da cabeça) — decidir na Fase 1.
+- **3ª pessoa:** **não importa**. **Decisão do usuário: o mod só joga em 1ª pessoa.** A 3ª pessoa fica fora do escopo (entra no grill #14 só para confirmar).
+- **Mapa e minigames:** a **maioria é 2D** → painel curvo (mesma camada do inventário/inspeção).
+- **Número de câmeras:** o usuário não sabe. Só se descobre por log/RE → **Fase 3 (#19)**; não bloqueia a Fase 0.
+
 ### Em aberto (precisa de jogo rodando)
 
-- [ ] Quantas câmeras o motor tem e qual é a do jogador (Fase 3, #19).
-- [ ] Diálogos: câmera fixa, cortes entre planos, ou câmera livre?
-- [ ] A 3ª pessoa é câmera orbital livre ou fixa por cenário?
-- [ ] Mapa, minigames e tela de dedução: se tomam a tela inteira.
-- [ ] Screenshots dos tipos de tela (gameplay 1ª/3ª, diálogo, inspeção, inventário, menu).
+- [ ] Screenshots dos tipos de tela (gameplay 1ª pessoa, diálogo, inspeção, inventário, menu, mapa/minigame) — opcional, ajuda o grill.
+- [ ] Quais minigames **não** são 2D (confirmar jogando).
