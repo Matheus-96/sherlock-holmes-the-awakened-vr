@@ -25,7 +25,7 @@ Convenção própria do compilador: a câmera chega em **EAX**. Os detours prese
 | `0x4F3FC0` | — | construtor da câmera: **nome em `+0x00`** (até 127 chars) |
 | `0x4386F0` | — | init do vídeo: `LoadLibraryA("d3d9.dll")` + `Direct3DCreate9(32)`; `IDirect3D9*` em `+0xDB4` |
 
-Campos da câmera [hipótese, a confirmar na #19]: `+0x19C` projeção 4x4, `+0x220` FOV atual, `+0x224` razão usada na conversão do FOV.
+Campos da câmera (confirmados na 3.3): `+0x19C` projeção 4x4, `+0x220` FOV horizontal, `+0x224` razão usada na conversão do FOV (zerada a cada update).
 
 ### Direct3D 9 em execução — observado (menu)
 
@@ -112,7 +112,7 @@ Logs: `build/logs/shvr-sessao3.log` e `game-sessao3.log` (locais, fora do git).
 | 5 | `0x4F2140`: blender de animações de câmera [hipótese: cutscenes] |
 | 8 | `0x4ED6E0`: câmeras automáticas por área [hipótese: 3ª pessoa] |
 
-- **Câmera do jogador:** o objeto `"default"` no modo `Game` (fonte 4). Diálogo usa a mesma fonte, o que bate com a sessão da 3.2.
+- **Câmera do jogador:** a única câmera atualizada por quadro (chamador `0x4F3A1F`), no modo `Game` (fonte 4). Diálogo usa a mesma fonte, o que bate com a sessão da 3.2. O nome no início da struct não serve de identificador: nas sessões da 3.1 e 3.2 saiu `"default"`, na da 3.3 saiu vazio (observado).
 - **Controller** = `*(*(0x7DA290)+0x14)`: `+0x00` deslocamento local (**não** é a posição no mundo: ficou em 0,0,0), `+0x0C` avanço ao longo da direção, `+0x3C` rotação (quaternion), `+0x58` altura dos olhos. O `0x411220` monta (0, `+0x58`, 0) + `+0x00` e passa o resultado ao componente do personagem (`*(personagem+0x4C4)`, método `+0x7C`), que [hipótese] o leva para o mundo.
 - **`+0x224` e o -1 (pendência da 3.2):** o update zera `+0x224`; o CamSet passa -1 e `0x4F30E0` troca pelo FOV padrão (`0x4F3010`: config `camera`, senão 73). Se é igual a `+0x220`, nada muda. Sem efeito por quadro.
 - **Projeção:** a própria (camera`+0x19C`, montada em `0x4F3440`) tem `_34 = -1`; `0x7D3D90` = far e `0x7D3D94` = near.
@@ -141,12 +141,15 @@ Para o OpenXR: mesma convenção (mão direita, Y para cima, -Z para a frente, m
 | Horário | Modo / fonte | Leitura |
 |---|---|---|
 | 20:13:46 | `Game` / 4 | gameplay |
-| 20:14:38 a 20:14:55 | sem CamSet (o modo não mudou) | [hipótese] tela 2D ou menu |
+| 20:14:38 a 20:14:43 | sem CamSet, ~75 quadros/s, modo ainda `Game` | [hipótese] tela 2D (inventário ou menu): o modo de câmera **não** basta para detectá-la |
+| 20:14:46 a 20:14:56 | nenhum quadro (um quadro de 11,9 s) | [hipótese] carregamento ou janela sem foco |
 | 20:15:15 a 20:15:19 | `Dialog` / 4, com 2,4 s de fonte 5 (blender ligado) | conversa; o blender move a câmera dentro do diálogo |
 | 20:15:28 a 20:15:34 | `3d` / 8 | câmera parada em outro ponto [hipótese: 3ª pessoa ou câmera de área] |
 
 - `+0x224` ficou 0 e o FOV 73 a sessão inteira, também com o blender ligado.
 - O usuário marcou 8 passos com F11. **A correspondência entre marcas e passos do roteiro não foi confirmada**, então não se sabe o que era 3ª pessoa, inventário, mapa e cutscene.
+
+**RenderScene (`0x4AC3B0`) disparou nesta sessão** (cerca de 1 por quadro em gameplay e diálogo, 6684 chamadas), ao contrário das sessões da 3.1 e 3.2. CamApply continua em 0. [hipótese] É render para textura (reflexo) que depende da área; importa para o estéreo (Fase 5).
 
 Logs: `build/logs/shvr-sessao4.log` e `game-sessao4.log` (locais, fora do git).
 
