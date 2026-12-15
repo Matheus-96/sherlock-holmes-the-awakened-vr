@@ -155,7 +155,7 @@ Logs: `build/logs/shvr-sessao4.log` e `game-sessao4.log` (locais, fora do git).
 
 ### Sessão dos modos de tela — observado (2026-12-15, ~2,5 min)
 
-Roteiro com um F11 antes de cada passo. A coluna "passo" é o roteiro pedido ao usuário; só as linhas 1 e 5 são confirmadas pelo próprio log.
+Roteiro com um F11 antes de cada passo. A coluna "passo" é o roteiro pedido ao usuário (linhas 5 e 6 corrigidas por ele); só as linhas 1 e 5 aparecem de forma inequívoca no log.
 
 | F11 | Passo | O que o log mostra |
 |---|---|---|
@@ -163,10 +163,11 @@ Roteiro com um F11 antes de cada passo. A coluna "passo" é o roteiro pedido ao 
 | 2 | inventário [hipótese] | ~2 s sem CamSet com ~75 quadros/s; modo continua `Game` |
 | 3 | mapa ou diário [hipótese] | trechos de 3 s, 5 s e 16 s sem CamSet; modo continua `Game`; 1 s de `3d` no meio |
 | 4 | examinar objeto [hipótese] | nenhuma troca de modo nem trecho sem CamSet (só o personagem andando) |
-| 5 | conversa | `Dialog` / 4, depois fonte 5 (blender) por ~7 s, e volta a `Game` |
-| 6 | não confirmado | dois trechos curtos sem CamSet; modo continua `Game` |
+| 5 | conversa com cutscene [relato] | `Dialog` / 4, depois fonte 5 (blender) por ~7 s, e volta a `Game` |
+| 6 | documentos [relato] | dois trechos curtos sem CamSet; modo continua `Game` |
 
 - **3ª pessoa é o modo `3d`** (câmeras automáticas por área). Em 1ª pessoa o modo é `Game`.
+- [relato] A cutscene veio junto da conversa (marca 5). Na sessão, ela usou o modo `Dialog` com o blender (fonte 5); não se viu o modo `Player` nem `Movie`. Outras cutscenes podem usar outros modos [hipótese].
 - **Telas 2D não trocam o modo de câmera.** Nelas o `Present` segue a ~75/s e CamSet e RenderScene ficam em 0. [hipótese] Serve para o mod escolher o painel (Fase 5).
 - Houve também trechos sem nenhum quadro (de 3 a 7 s), [hipótese] janela sem foco.
 
