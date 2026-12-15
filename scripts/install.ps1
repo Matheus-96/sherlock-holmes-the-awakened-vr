@@ -27,17 +27,20 @@ if (-not (Test-Path $loader)) {
 
 $dll = Join-Path $GameDir 'dinput8.dll'
 $plugin = Join-Path $GameDir 'shvr.asi'
+$ini = Join-Path $GameDir 'shvr.ini'
 # Nao toca num dinput8.dll que nao seja o nosso loader (ex.: patch instalado depois).
 if ((Test-Path $dll) -and (Get-FileHash $dll).Hash -ne (Get-FileHash $loader).Hash) {
     throw "Ja existe outro dinput8.dll em $GameDir; nada foi alterado."
 }
 
 if ($Uninstall) {
-    Remove-Item $dll, $plugin -ErrorAction SilentlyContinue
+    Remove-Item $dll, $plugin, $ini -ErrorAction SilentlyContinue
     Write-Host 'Removido.'
     return
 }
 if (-not (Test-Path $asi)) { throw 'Compile antes: scripts\build.bat' }
 Copy-Item $loader $dll
 Copy-Item $asi $plugin
+# Um shvr.ini ja existente e mantido (guarda a escolha do usuario).
+if (-not (Test-Path $ini)) { Copy-Item (Join-Path $root 'src\shvr\shvr.ini') $ini }
 Write-Host "Instalado em $GameDir. Log: $GameDir\shvr.log"

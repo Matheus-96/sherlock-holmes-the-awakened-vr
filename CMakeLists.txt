@@ -7,6 +7,7 @@ endif()
 
 # CRT estatico: o jogo traz o proprio msvcr71.dll (docs/00-descoberta.md, 0.3).
 set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -20,6 +21,8 @@ FetchContent_Declare(openxr
   GIT_TAG release-1.1.65
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(openxr)
+# O SDK forca CRT dinamico no loader estatico.
+set_property(TARGET openxr_loader PROPERTY MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_LIBRARY}")
 
 FetchContent_Declare(minhook
   GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
@@ -28,5 +31,4 @@ FetchContent_Declare(minhook
 FetchContent_MakeAvailable(minhook)
 
 add_subdirectory(src/shvr)
-set_property(TARGET minhook shvr PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_subdirectory(tools/xrprobe)
