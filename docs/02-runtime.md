@@ -17,6 +17,15 @@ build\tools\xrprobe\xrprobe.exe 20     (segundos; log em build\tools\xrprobe\xrp
 - Runtime ativo 32-bit: **VirtualDesktopXR 1.1.0** (`HKLM\SOFTWARE\WOW6432Node\Khronos\OpenXR\1`).
 - `xrGetSystem` devolve `XR_ERROR_FORM_FACTOR_UNAVAILABLE`: a sonda sai com código 2.
 
-### No headset
+Extensões anunciadas pelo runtime 32-bit (observado):
 
-Pendente.
+`XR_KHR_D3D11_enable, XR_KHR_D3D12_enable, XR_KHR_vulkan_enable, XR_KHR_vulkan_enable2, XR_KHR_opengl_enable, XR_KHR_composition_layer_depth, XR_KHR_win32_convert_performance_counter_time, XR_KHR_convert_timespec_time, XR_EXT_win32_appcontainer_compatible, XR_KHR_visibility_mask, XR_FB_display_refresh_rate, XR_EXT_palm_pose, XR_EXT_active_action_set_priority, XR_OCULUS_audio_device_guid, XR_KHR_composition_layer_cylinder, XR_EXT_hand_tracking, XR_EXT_hand_tracking_data_source, XR_FB_hand_tracking_aim, XR_EXT_eye_gaze_interaction, XR_FB_eye_tracking_social, XR_FB_face_tracking, XR_FB_face_tracking2, XR_FB_body_tracking, XR_META_body_tracking_full_body, XR_META_body_tracking_fidelity, XR_META_body_tracking_calibration, XR_HTCX_vive_tracker_interaction, XR_MND_headless, XR_KHR_locate_spaces, XR_KHR_maintenance1, XR_EXT_local_floor, XR_EXT_uuid, XR_META_headset_id, XR_EXT_debug_utils`
+
+Do escopo (`01-escopo.md`): `XR_KHR_composition_layer_cylinder` → painel curvo; `XR_KHR_D3D12_enable` → rota D3D9On12 (#20); `XR_FB_display_refresh_rate` → leitura da taxa (alvo 72 Hz).
+
+### No headset — NÃO testado
+
+- [ ] Pose muda com o movimento da cabeça, com `locationFlags` válidos.
+- [ ] Olho esquerdo vermelho, direito azul (relato do usuário).
+- [ ] Hz medido no fim do log.
+- [ ] Encerramento limpo: `xrEndSession`, `xrDestroySession` e `xrDestroyInstance` devolvem 0, código de saída 0 e o processo some.
