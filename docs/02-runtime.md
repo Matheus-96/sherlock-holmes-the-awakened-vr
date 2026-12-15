@@ -37,4 +37,4 @@ Do escopo (`01-escopo.md`): `XR_KHR_composition_layer_cylinder` → painel curvo
 
 - Encerramento limpo: `xrEndSession`, `xrDestroySession` e `xrDestroyInstance` devolveram 0, código de saída 0 e o processo sumiu.
 - O alvo do escopo é 72 Hz e a sessão veio a 120 Hz. [hipótese] A taxa segue o ajuste do app Virtual Desktop.
-- [ ] Cores por olho (esquerdo vermelho, direito azul): aguarda o relato do usuário.
+- Cores por olho: esquerdo vermelho, direito azul — [relato] do usuário (2026-12-15).
