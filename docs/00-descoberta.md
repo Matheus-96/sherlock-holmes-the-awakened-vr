@@ -69,7 +69,7 @@ Método: listagem da pasta de instalação (recursiva), `user.ini`/`game.ini`, K
 
 - **Nenhum** patch de comunidade, ASI loader ou DLL proxy instalado. DLLs na pasta: `d3dx9_32.dll`, `D3DX9_42.dll`, `msvcr71.dll`, `GameuxInstallHelper.dll`, `goggame-1460731213.dll` (GOG). Sem `.asi`, sem `dinput8.dll`, `d3d9.dll`, `dsound.dll` locais. Nenhuma subpasta de mods (só `000` = paks, `logo`, `_loc`).
 - `user.ini`/`game.ini` são os originais de fábrica (script/logo/idioma); não há widescreen/HD fix. O jogo está limpo: **não há conflito de nome de DLL hoje**.
-- `PhysXLoader.dll` (2.8.4.9) vem do **sistema** (`C:\Windows\SysWOW64`), não da pasta do jogo.
+- `PhysXLoader.dll` não está na pasta do jogo: vem do sistema, em `C:\Program Files (x86)\NVIDIA Corporation\PhysX\Common` — observado em 2026-12-15 (corrige a indicação anterior de `SysWOW64`). Essa pasta **não está no PATH** desta máquina: abrir o `game.exe` direto dá "PhysXLoader.dll não foi encontrado", com ou sem o mod.
 
 ### Candidatos a DLL proxy — observado
 
@@ -115,7 +115,7 @@ Método: imports do `game.exe`, strings do binário e primeiros bytes dos `.pak`
 
 ### Física
 
-- **NVIDIA PhysX 2.8.4.9** pelo `PhysXLoader.dll` do sistema (`C:\Windows\SysWOW64`) — observado. Precisa estar instalado; no Winlator seria preciso levar essa DLL no prefixo [hipótese de risco].
+- **NVIDIA PhysX 2.8.4.9** pelo `PhysXLoader.dll` do sistema (ver 0.3) — observado. Precisa estar instalado; no Winlator seria preciso levar essa DLL no prefixo [hipótese de risco].
 
 ### Pacotes de dados (`000\*.pak`) — observado
 
