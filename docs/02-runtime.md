@@ -38,3 +38,12 @@ Do escopo (`01-escopo.md`): `XR_KHR_composition_layer_cylinder` → painel curvo
 - Encerramento limpo: `xrEndSession`, `xrDestroySession` e `xrDestroyInstance` devolveram 0, código de saída 0 e o processo sumiu.
 - O alvo do escopo é 72 Hz e a sessão veio a 120 Hz. [hipótese] A taxa segue o ajuste do app Virtual Desktop.
 - Cores por olho: esquerdo vermelho, direito azul — [relato] do usuário (2026-12-15).
+
+## 2.2 Escolha do runtime (#16)
+
+**Decisão do usuário (2026-12-15): VDXR 32-bit** (VirtualDesktopXR, via Virtual Desktop).
+
+- O jogo é x86 (`00-descoberta.md`, 0.1) e a sonda 2.1 rodou com esse runtime no Quest 2 — observado.
+- Anuncia `XR_KHR_D3D12_enable` (rota D3D9On12, Fase 4) e `XR_KHR_composition_layer_cylinder` (painel curvo) — observado; o uso das duas ainda não foi testado.
+- SteamVR (32-bit) e Meta Link ficam como alternativas não testadas.
+- Pendência: a sessão da sonda veio a 120 Hz; o alvo é 72 Hz (`01-escopo.md`). Ajustar no Virtual Desktop e medir de novo na próxima sonda. [hipótese] A taxa segue o ajuste do app.
