@@ -1,4 +1,4 @@
-// Plugin so de log (#17, #18): hooks de camera e Present, sem alterar o comportamento do jogo.
+// Plugin so de log (#17, #18, #19): hooks de camera e Present, sem alterar o comportamento do jogo.
 // Enderecos validos apenas para o game.exe de SHA-1 kExeSha1 (docs/00-descoberta.md).
 #include <windows.h>
 #include <wincrypt.h>
@@ -66,6 +66,51 @@ volatile LONG g_count[kCounters];
 
 void Count(Counter c) { InterlockedIncrement(&g_count[c]); }
 
+// ---------------------------------------------------------------- estado do jogo (#19)
+// Modo de camera do jogo e controller do personagem, lidos da memoria (docs/03-plugin-log.md 3.3).
+const char* const kModeNames[] = {"Observer",   "Game",      "Dialog", "DialogCursor",
+                                  "Fixed",      "Movie",     "Stillframe", "Editor",
+                                  "EditorFly",  "2d",        "3d",     "Player"};
+struct GameState {
+    int mode;       // 0x7DA1B8
+    DWORD flags;    // 0x7DA1AC; bit 0x10 = blender de camera ativo (forca o modo 11)
+    int camSource;  // camera+0x3CC (10 = segue o modo global)
+    int source;     // fonte do transform efetiva (tabela 0x65BF5C)
+    float ratio;    // camera+0x224
+    bool hasPlayer;
+    float pos[3], dist, eye;  // controller +0x00, +0x0C, +0x58
+};
+
+bool ReadGameState(const BYTE* cam, GameState* g) {
+    *g = GameState{};
+    __try {
+        g->mode = *reinterpret_cast<const int*>(0x007DA1B8);
+        g->flags = *reinterpret_cast<const DWORD*>(0x007DA1AC);
+        g->camSource = *reinterpret_cast<const int*>(cam + 0x3CC);
+        g->ratio = *reinterpret_cast<const float*>(cam + 0x224);
+        g->source = g->camSource;
+        int effective = (g->flags & 0x10) ? 11 : g->mode;
+        if (g->camSource == 10 && effective >= 0 && effective < 12)
+            g->source = reinterpret_cast<const int*>(0x0065BF5C)[effective];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    __try {
+        const BYTE* root = *reinterpret_cast<const BYTE* const*>(0x007DA290);
+        const float* c = root ? *reinterpret_cast<const float* const*>(root + 0x14) : nullptr;
+        if (c) {
+            memcpy(g->pos, c, sizeof(g->pos));
+            g->dist = c[3];
+            g->eye = c[0x58 / 4];
+            g->hasPlayer = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return true;
+}
+
+const char* ModeName(int mode) { return mode >= 0 && mode < 12 ? kModeNames[mode] : "?"; }
+
 // ---------------------------------------------------------------- amostra do segundo
 // Escrita pela thread do jogo nos hooks, lida e zerada pela SummaryThread.
 struct CallerCount {
@@ -82,6 +127,8 @@ struct Sample {
     bool hasView;
     long projCount;
     float minFovY, maxFovY;
+    GameState game;  // do mesmo quadro que xf
+    bool hasGame;
 };
 CRITICAL_SECTION g_sampleLock;
 Sample g_sample;
@@ -115,7 +162,11 @@ void SampleCamSet(const void* cam, const void* transform, DWORD ret) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return;
     }
+    GameState game;
+    bool hasGame = ReadGameState(static_cast<const BYTE*>(cam), &game);
     EnterCriticalSection(&g_sampleLock);
+    g_sample.game = game;
+    g_sample.hasGame = hasGame;
     g_sample.cam = static_cast<const BYTE*>(cam);
     memcpy(g_sample.xf, xf, sizeof(xf));
     for (CallerCount& c : g_sample.callers) {
@@ -125,6 +176,40 @@ void SampleCamSet(const void* cam, const void* transform, DWORD ret) {
         break;
     }
     LeaveCriticalSection(&g_sampleLock);
+}
+
+// Linha no quadro em que o modo/fonte muda (marca dialogo, cutscene, inventario) e em que a
+// projecao propria da camera (+0x19C) muda de forma. So chamada no CamSet do update por quadro.
+void WatchCamera(const BYTE* cam) {
+    GameState g;
+    if (!ReadGameState(cam, &g)) return;
+    static int lastMode = -1, lastCamSource = -1, lastSource = -1;
+    static DWORD lastBlend = 0;
+    static bool lastRatio = false;
+    bool ratio = g.ratio > 0;
+    if (g.mode != lastMode || g.camSource != lastCamSource || g.source != lastSource ||
+        (g.flags & 0x10) != lastBlend || ratio != lastRatio) {
+        lastMode = g.mode;
+        lastCamSource = g.camSource;
+        lastSource = g.source;
+        lastBlend = g.flags & 0x10;
+        lastRatio = ratio;
+        Log("modo: %s(%d) fonte=%d cam3cc=%d blender=%d ratio224=%.4f", ModeName(g.mode), g.mode,
+            g.source, g.camSource, lastBlend != 0, g.ratio);
+    }
+    __try {
+        const float* m = reinterpret_cast<const float*>(cam + 0x19C);
+        static float last[4];
+        float now[4] = {m[10], m[11], m[14], m[15]};
+        if (memcmp(now, last, sizeof(now)) != 0) {
+            memcpy(last, now, sizeof(now));
+            Log("proj19c: _11=%.4f _22=%.4f _33=%.6f _34=%.1f _43=%.6f _44=%.1f near=%.4f far=%.2f",
+                m[0], m[5], m[10], m[11], m[14], m[15],
+                *reinterpret_cast<const float*>(0x007D3D94),
+                *reinterpret_cast<const float*>(0x007D3D90));
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 void SampleTransform(D3DTRANSFORMSTATETYPE t, const D3DMATRIX& m) {
@@ -182,22 +267,47 @@ void LogSecond(double seconds) {
             ratio, line);
     }
 
+    if (s.cam && s.hasGame) {
+        const GameState& g = s.game;
+        len = snprintf(line, sizeof(line), " modo=%s(%d) fonte=%d", ModeName(g.mode), g.mode,
+                       g.source);
+        if (g.hasPlayer)
+            snprintf(line + len, sizeof(line) - len,
+                     " pos=(%.3f %.3f %.3f) olho=%.3f dist=%.3f cam-pos=(%.3f %.3f %.3f)", g.pos[0],
+                     g.pos[1], g.pos[2], g.eye, g.dist, s.xf[9] - g.pos[0], s.xf[10] - g.pos[1],
+                     s.xf[11] - g.pos[2]);
+        Log("jogo:%s", line);
+    }
+
     if (s.projCount || s.hasView) {
         len = 0;
         line[0] = 0;
         if (s.projCount)
             len += snprintf(line + len, sizeof(line) - len,
-                            " fovY=%.3f (min %.3f max %.3f) aspect=%.4f",
+                            " fovY=%.3f (min %.3f max %.3f) aspect=%.4f _33=%.6f _34=%.1f _43=%.6f",
                             Degrees(2 * atanf(1 / fabsf(s.proj._22))), s.minFovY, s.maxFovY,
-                            s.proj._22 / s.proj._11);
+                            s.proj._22 / s.proj._11, s.proj._33, s.proj._34, s.proj._43);
         if (s.hasView) {
             const D3DMATRIX& v = s.view;  // posicao = -t * transposta(R)
-            len += snprintf(line + len, sizeof(line) - len, " viewpos=(%.2f %.2f %.2f)",
+            len += snprintf(line + len, sizeof(line) - len,
+                            " viewz=(%.3f %.3f %.3f) viewpos=(%.2f %.2f %.2f)", v._13, v._23, v._33,
                             -(v._41 * v._11 + v._42 * v._12 + v._43 * v._13),
                             -(v._41 * v._21 + v._42 * v._22 + v._43 * v._23),
                             -(v._41 * v._31 + v._42 * v._32 + v._43 * v._33));
         }
         Log("d3d:%s", line);
+    }
+}
+
+// F11 grava "MARK n" no log, para o usuario marcar cada passo do roteiro.
+DWORD WINAPI MarkThread(void*) {
+    int n = 0;
+    bool down = false;
+    for (;;) {
+        Sleep(50);
+        bool now = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+        if (now && !down) Log("MARK %d", ++n);
+        down = now;
     }
 }
 
@@ -242,6 +352,7 @@ void __cdecl OnCamSet(const Regs* r) {
     Count(kCamSet);
     SampleCamSet(reinterpret_cast<const void*>(r->eax), reinterpret_cast<const void*>(r->edx),
                  r->ret);
+    if (r->ret == 0x004F3A1F) WatchCamera(reinterpret_cast<const BYTE*>(r->eax));
     SeeCamera(reinterpret_cast<const void*>(r->eax), "CamSet", reinterpret_cast<const void*>(r->ret));
 }
 void __cdecl OnCamApply(const Regs* r) {
@@ -470,5 +581,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
         Log("Direct3DCreate9 nao encontrado");
     HANDLE t = CreateThread(nullptr, 0, SummaryThread, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
+    HANDLE m = CreateThread(nullptr, 0, MarkThread, nullptr, 0, nullptr);
+    if (m) CloseHandle(m);
     return TRUE;
 }
