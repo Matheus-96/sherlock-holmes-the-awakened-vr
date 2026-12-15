@@ -86,3 +86,38 @@ Eixos, mão e escala não foram analisados.
 [relato] A sessão teve diálogo e cutscene; o inventário não foi aberto. Os horários não foram anotados. Como houve uma só câmera, um só chamador por quadro e FOV constante a sessão inteira, diálogo e cutscene usaram a mesma câmera e o mesmo FOV. Candidatos a troca de plano, não confirmados [hipótese]: salto de posição em 19:57:26–28 e um segundo sem CamSet em 19:58:19.
 
 Logs: `build/logs/shvr-sessao3.log` e `game-sessao3.log` (locais, fora do git).
+
+## 3.3 Câmera do jogador (#19)
+
+### Análise estática (REA/Ghidra)
+
+| Endereço | Leitura |
+|---|---|
+| `0x4F3780` | update da câmera (câmera e ponteiro de tempo na pilha): escolhe a fonte do transform, chama CamSet (retorno `0x4F3A1F`) |
+| `0x4B1B00` | por quadro: chama `0x4F3780` para cada câmera de uma lista, se o modo permitir (tabela `0x65E774`) |
+| `0x4ACE40` | o outro chamador de `0x4F3780`: render de screenshot para textura |
+| `0x621320` | troca o modo de câmera do jogo ("Can't set game camera mode to invalid value") |
+| `0x7DA1B8` | modo de câmera atual; nomes na tabela `0x7A3194` |
+| `0x7DA1AC` | flags; com o bit `0x10` (blender de câmera ativo) o modo efetivo é `Player` (11) |
+| `0x65BF5C` | tabela modo → fonte do transform; camera`+0x3CC` troca a fonte (10 = segue o modo) |
+
+| Modo | 0 Observer | 1 Game | 2 Dialog | 3 DialogCursor | 4 Fixed | 5 Movie | 6 Stillframe | 7 Editor | 8 EditorFly | 9 2d | 10 3d | 11 Player |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Fonte | 2 | 4 | 4 | 4 | 6 | 0 | 1 | 1 | 2 | 7 | 8 | 5 |
+
+| Fonte | De onde vem o transform |
+|---|---|
+| 0, 1 | mantém o anterior (camera`+0xEC`) |
+| 4 | `0x411220`: **controller do personagem principal** ("Can't get main controller: Set main character first") |
+| 5 | `0x4F2140`: blender de animações de câmera [hipótese: cutscenes] |
+| 8 | `0x4ED6E0`: câmeras automáticas por área [hipótese: 3ª pessoa] |
+
+- **Câmera do jogador:** o objeto `"default"` no modo `Game` (fonte 4). Diálogo usa a mesma fonte, o que bate com a sessão da 3.2.
+- **Controller** = `*(*(0x7DA290)+0x14)`: `+0x00` posição, `+0x0C` avanço ao longo da direção [hipótese: 0 em 1ª pessoa], `+0x3C` rotação (quaternion), `+0x58` altura dos olhos. Posição da câmera = posição + (0, `+0x58`, 0) + avanço, mais o que um componente do personagem altera [hipótese: balanço do passo].
+- **`+0x224` e o -1 (pendência da 3.2):** o update zera `+0x224`; o CamSet passa -1 e `0x4F30E0` troca pelo FOV padrão (`0x4F3010`: config `camera`, senão 73). Se é igual a `+0x220`, nada muda. Sem efeito por quadro.
+- **Mão [hipótese, a confirmar no log]:** a projeção própria (camera`+0x19C`, montada em `0x4F3440`) tem `_34 = -1`, então a câmera olha para **-linha2** do transform: mundo de **mão direita**, Y para cima. `_33 = near/(far-near)` sugere Z invertido (perto = 1, longe = 0), o que importa para o estéreo.
+- O `eyeHeight` lido em `0x4C48E0` é de um domo (céu), não do jogador.
+
+### Log acrescentado
+
+`jogo:` por segundo (modo, fonte, posição e altura dos olhos do controller, câmera menos controller); `modo:` no quadro em que o modo ou a fonte muda; `proj19c:` quando a projeção da câmera muda de forma; `_33/_34/_43` e a 3ª coluna da VIEW na linha `d3d:`; `MARK n` a cada F11.
