@@ -1,10 +1,11 @@
-// Plugin so de log (#17): hooks de camera e Present, sem alterar o comportamento do jogo.
+// Plugin so de log (#17, #18): hooks de camera e Present, sem alterar o comportamento do jogo.
 // Enderecos validos apenas para o game.exe de SHA-1 kExeSha1 (docs/00-descoberta.md).
 #include <windows.h>
 #include <wincrypt.h>
 #include <d3d9.h>
 #include <intrin.h>
 #include <share.h>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -65,16 +66,149 @@ volatile LONG g_count[kCounters];
 
 void Count(Counter c) { InterlockedIncrement(&g_count[c]); }
 
+// ---------------------------------------------------------------- amostra do segundo
+// Escrita pela thread do jogo nos hooks, lida e zerada pela SummaryThread.
+struct CallerCount {
+    DWORD ret;
+    long count;
+};
+struct Sample {
+    const BYTE* cam;  // ultima camera vista no CamSet
+    float xf[12];     // transform 3x4 passado ao CamSet: 3 linhas de base + posicao
+    CallerCount callers[8];
+    long frames;
+    double minFrameMs, maxFrameMs;
+    D3DMATRIX view, proj;  // ultima VIEW nao identidade e ultima PROJECTION em perspectiva
+    bool hasView;
+    long projCount;
+    float minFovY, maxFovY;
+};
+CRITICAL_SECTION g_sampleLock;
+Sample g_sample;
+LARGE_INTEGER g_qpcFreq;
+
+double MsBetween(const LARGE_INTEGER& a, const LARGE_INTEGER& b) {
+    return (b.QuadPart - a.QuadPart) * 1000.0 / g_qpcFreq.QuadPart;
+}
+
+float Degrees(float rad) { return rad * 57.2957795f; }
+
+void SampleFrame() {
+    static LARGE_INTEGER last = {};
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (last.QuadPart) {
+        double ms = MsBetween(last, now);
+        EnterCriticalSection(&g_sampleLock);
+        if (!g_sample.frames || ms < g_sample.minFrameMs) g_sample.minFrameMs = ms;
+        if (ms > g_sample.maxFrameMs) g_sample.maxFrameMs = ms;
+        ++g_sample.frames;
+        LeaveCriticalSection(&g_sampleLock);
+    }
+    last = now;
+}
+
+void SampleCamSet(const void* cam, const void* transform, DWORD ret) {
+    float xf[12];
+    __try {
+        memcpy(xf, transform, sizeof(xf));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    EnterCriticalSection(&g_sampleLock);
+    g_sample.cam = static_cast<const BYTE*>(cam);
+    memcpy(g_sample.xf, xf, sizeof(xf));
+    for (CallerCount& c : g_sample.callers) {
+        if (c.ret && c.ret != ret) continue;
+        c.ret = ret;
+        ++c.count;
+        break;
+    }
+    LeaveCriticalSection(&g_sampleLock);
+}
+
+void SampleTransform(D3DTRANSFORMSTATETYPE t, const D3DMATRIX& m) {
+    if (t == D3DTS_VIEW) {
+        bool identity = m._11 == 1 && m._22 == 1 && m._33 == 1 && !m._41 && !m._42 && !m._43;
+        if (identity) return;
+        EnterCriticalSection(&g_sampleLock);
+        g_sample.view = m;
+        g_sample.hasView = true;
+        LeaveCriticalSection(&g_sampleLock);
+    } else if (t == D3DTS_PROJECTION && m._44 == 0 && m._22 != 0) {  // so perspectiva
+        float fovY = Degrees(2 * atanf(1 / fabsf(m._22)));
+        EnterCriticalSection(&g_sampleLock);
+        g_sample.proj = m;
+        if (!g_sample.projCount || fovY < g_sample.minFovY) g_sample.minFovY = fovY;
+        if (fovY > g_sample.maxFovY) g_sample.maxFovY = fovY;
+        ++g_sample.projCount;
+        LeaveCriticalSection(&g_sampleLock);
+    }
+}
+
+// Uma linha de contadores por segundo; "cam" e "d3d" so quando houve dado no segundo.
+void LogSecond(double seconds) {
+    EnterCriticalSection(&g_sampleLock);
+    Sample s = g_sample;
+    g_sample = Sample{};
+    LeaveCriticalSection(&g_sampleLock);
+
+    long n[kCounters];
+    char line[512];
+    int len = 0;
+    for (int i = 0; i < kCounters; ++i) {
+        n[i] = InterlockedExchange(&g_count[i], 0);
+        len += snprintf(line + len, sizeof(line) - len, " %s=%ld", kCounterNames[i], n[i]);
+    }
+    Log("s: dt=%.3f fps=%.1f frame=%.1f/%.1fms%s", seconds, n[kPresentDevice] / seconds,
+        s.minFrameMs, s.maxFrameMs, line);
+
+    if (s.cam) {
+        float fov = 0, ratio = 0;
+        __try {
+            fov = *reinterpret_cast<const float*>(s.cam + 0x220);
+            ratio = *reinterpret_cast<const float*>(s.cam + 0x224);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        len = 0;
+        line[0] = 0;
+        for (const CallerCount& c : s.callers)
+            if (c.ret)
+                len += snprintf(line + len, sizeof(line) - len, " %08lX:%ld", c.ret, c.count);
+        const float* x = s.xf;
+        Log("cam: %p pos=(%.2f %.2f %.2f) base=(%.3f %.3f %.3f)(%.3f %.3f %.3f)(%.3f %.3f %.3f) "
+            "fov220=%.3f ratio224=%.4f chamadores=%s",
+            s.cam, x[9], x[10], x[11], x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], fov,
+            ratio, line);
+    }
+
+    if (s.projCount || s.hasView) {
+        len = 0;
+        line[0] = 0;
+        if (s.projCount)
+            len += snprintf(line + len, sizeof(line) - len,
+                            " fovY=%.3f (min %.3f max %.3f) aspect=%.4f",
+                            Degrees(2 * atanf(1 / fabsf(s.proj._22))), s.minFovY, s.maxFovY,
+                            s.proj._22 / s.proj._11);
+        if (s.hasView) {
+            const D3DMATRIX& v = s.view;  // posicao = -t * transposta(R)
+            len += snprintf(line + len, sizeof(line) - len, " viewpos=(%.2f %.2f %.2f)",
+                            -(v._41 * v._11 + v._42 * v._12 + v._43 * v._13),
+                            -(v._41 * v._21 + v._42 * v._22 + v._43 * v._23),
+                            -(v._41 * v._31 + v._42 * v._32 + v._43 * v._33));
+        }
+        Log("d3d:%s", line);
+    }
+}
+
 DWORD WINAPI SummaryThread(void*) {
-    const DWORD kPeriodMs = 10000;
+    LARGE_INTEGER last, now;
+    QueryPerformanceCounter(&last);
     for (;;) {
-        Sleep(kPeriodMs);
-        char line[512];
-        int len = 0;
-        for (int i = 0; i < kCounters; ++i)
-            len += snprintf(line + len, sizeof(line) - len, " %s=%ld", kCounterNames[i],
-                            InterlockedExchange(&g_count[i], 0));
-        Log("10s:%s", line);
+        Sleep(1000);
+        QueryPerformanceCounter(&now);
+        LogSecond(MsBetween(last, now) / 1000);
+        last = now;
     }
 }
 
@@ -106,6 +240,8 @@ struct Regs {
 
 void __cdecl OnCamSet(const Regs* r) {
     Count(kCamSet);
+    SampleCamSet(reinterpret_cast<const void*>(r->eax), reinterpret_cast<const void*>(r->edx),
+                 r->ret);
     SeeCamera(reinterpret_cast<const void*>(r->eax), "CamSet", reinterpret_cast<const void*>(r->ret));
 }
 void __cdecl OnCamApply(const Regs* r) {
@@ -236,6 +372,7 @@ void LogParams(const char* what, const D3DPRESENT_PARAMETERS& p) {
 HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* d, const RECT* s, const RECT* dst, HWND w,
                                     const RGNDATA* r) {
     Count(kPresentDevice);
+    SampleFrame();
     return oPresent(d, s, dst, w, r);
 }
 HRESULT STDMETHODCALLTYPE hkChainPresent(IDirect3DSwapChain9* c, const RECT* s, const RECT* dst,
@@ -255,6 +392,7 @@ HRESULT STDMETHODCALLTYPE hkSetTransform(IDirect3DDevice9* d, D3DTRANSFORMSTATET
     if (t == D3DTS_VIEW) Count(kSetView);
     else if (t == D3DTS_PROJECTION) Count(kSetProj);
     else if (t == D3DTS_WORLD) Count(kSetWorld);
+    if (m) SampleTransform(t, *m);
     return oSetTransform(d, t, m);
 }
 HRESULT STDMETHODCALLTYPE hkSetVsConst(IDirect3DDevice9* d, UINT reg, const float* v, UINT n) {
@@ -311,6 +449,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(self);
     InitializeCriticalSection(&g_logLock);
+    InitializeCriticalSection(&g_sampleLock);
+    QueryPerformanceFrequency(&g_qpcFreq);
     OpenLog(self);
     Log("shvr: plugin so de log carregado");
     MH_STATUS s = MH_Initialize();

@@ -57,3 +57,32 @@ Campos da câmera [hipótese, a confirmar na #19]: `+0x19C` projeção 4x4, `+0x
 - Não coberto: diálogo, inventário e cutscene (não se sabe se a sessão passou por eles).
 
 Logs da sessão: `build/logs/shvr-sessao2.log` e `game-sessao2.log` (locais, fora do git).
+
+## 3.2 Log por segundo (#18)
+
+O `shvr.log` passou a ter, a cada segundo: linha `s:` (FPS, menor/maior tempo de quadro e contadores), `cam:` (último CamSet: posição, base, FOV e chamadores por endereço de retorno) e `d3d:` (FOV/aspecto da última PROJECTION em perspectiva e posição da última VIEW não identidade). Só log; o jogo não muda.
+
+### Sessão de gameplay — observado (2026-12-15, ~100 s)
+
+- **FPS:** 75 (média por segundo) no menu e em gameplay. Carregamento aparece como quadros de 2,3 s e 14,9 s.
+- **Chamador por quadro:** `0x4F3A1F` (retorno da chamada em `0x4F3A1A`), 1 CamSet por quadro. O outro (`0x4F41D5`, construtor) apareceu uma vez. Confirma a [hipótese] da 3.1.
+- **Uma só câmera** (`"default"`) na sessão.
+- **FOV:** `+0x220` = 73,000 constante, em graus. A PROJECTION dá fovY 45,197° e aspecto 1,7778; `2·atan(tan(73°/2)·9/16)` = 45,20°. Logo `+0x220` é o **FOV horizontal**.
+- `+0x224` = 0. Pelo decompile, o CamSet então usa -1 como alvo e, como `+0x220` é 73, chama a rotina de projeção `0x4F30E0` com -1 a cada quadro. O efeito desse -1 não foi analisado (#19).
+- **Transform do CamSet (EDX):** 3x4, três linhas de base e depois a posição no mundo. Nos segundos sem PROJECTION em perspectiva, a posição da VIEW é igual à do CamSet.
+- `SetTransform`: em parte do tempo, 2 VIEW + 2 PROJECTION por quadro e a última VIEW na origem; em outra, 1 VIEW na posição da câmera e nenhuma PROJECTION. [hipótese] O segundo par é o céu, desenhado só quando aparece.
+- `CreateDevice` foi chamado duas vezes (início e durante o carregamento).
+- CamApply, RenderScene, `Reset` e `SwapChain::Present`: 0.
+
+### Engasgos de quadro
+
+- Segundos com algum quadro > 25 ms: 35 de 65 em gameplay, 2 de 15 no menu. Muitos têm mínimo ~2 ms e máximo ~29 ms. Causa **não identificada**: não houve medição sem o mod.
+- [relato] O usuário notou "lag" na imagem do olho esquerdo e ficou um pouco enjoado. O plugin não desenha nada nem separa olhos. A sessão foi vista pelo Virtual Desktop no Quest 2, então os tempos de quadro acima foram medidos com o streaming ligado. [hipótese] O atraso em um olho vem do streaming ou do headset.
+
+### Para a #19
+
+Eixos, mão e escala não foram analisados.
+
+[relato] A sessão teve diálogo e cutscene; o inventário não foi aberto. Os horários não foram anotados. Como houve uma só câmera, um só chamador por quadro e FOV constante a sessão inteira, diálogo e cutscene usaram a mesma câmera e o mesmo FOV. Candidatos a troca de plano, não confirmados [hipótese]: salto de posição em 19:57:26–28 e um segundo sem CamSet em 19:58:19.
+
+Logs: `build/logs/shvr-sessao3.log` e `game-sessao3.log` (locais, fora do git).
