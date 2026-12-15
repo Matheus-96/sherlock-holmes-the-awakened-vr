@@ -23,9 +23,18 @@ Extensões anunciadas pelo runtime 32-bit (observado):
 
 Do escopo (`01-escopo.md`): `XR_KHR_composition_layer_cylinder` → painel curvo; `XR_KHR_D3D12_enable` → rota D3D9On12 (#20); `XR_FB_display_refresh_rate` → leitura da taxa (alvo 72 Hz).
 
-### No headset — NÃO testado
+### No headset — observado (2026-12-15, Quest 2 + Virtual Desktop, 30 s)
 
-- [ ] Pose muda com o movimento da cabeça, com `locationFlags` válidos.
-- [ ] Olho esquerdo vermelho, direito azul (relato do usuário).
-- [ ] Hz medido no fim do log.
-- [ ] Encerramento limpo: `xrEndSession`, `xrDestroySession` e `xrDestroyInstance` devolvem 0, código de saída 0 e o processo some.
+| Item | Valor |
+|---|---|
+| Sistema / GPU | Oculus Quest2 / AMD Radeon RX 9060 XT |
+| Resolução recomendada por olho | 2112x2304 |
+| Formato do swapchain | 29 (`DXGI_FORMAT_R8G8B8A8_UNORM_SRGB`) |
+| FOV olho esquerdo (graus) | L-49 R45 U48 D-50 |
+| Taxas anunciadas / atual | só 120 Hz / 120 Hz |
+| Frames | 3551 (3542 renderizados), 118,3 Hz previstos |
+| Pose da cabeça | yaw, pitch, roll e posição acompanharam o movimento; `flags=0xf` |
+
+- Encerramento limpo: `xrEndSession`, `xrDestroySession` e `xrDestroyInstance` devolveram 0, código de saída 0 e o processo sumiu.
+- O alvo do escopo é 72 Hz e a sessão veio a 120 Hz. [hipótese] A taxa segue o ajuste do app Virtual Desktop.
+- [ ] Cores por olho (esquerdo vermelho, direito azul): aguarda o relato do usuário.
