@@ -60,3 +60,32 @@ Método: parse da tabela de imports do `game.exe` (PE32, import + delay-import) 
 - Implicação: um proxy `d3d9.dll` na pasta do jogo seria carregado pelo `LoadLibraryA` (mesma pasta tem prioridade); alternativa é hook de `Direct3DCreate9` via ASI. Ver conflitos em #10.
 - **Rota de entrega**: a mesma do CoC — D3D9 comum no jogo (não `Ex`, pois o `Direct3DCreate9Ex` crashou no CoC) + **D3D9On12** para entregar ao OpenXR em processo 32-bit. **[hipótese]**, a provar na Fase 4 (#20). Esta rota depende de Windows 10+ (`d3d9on12`), presente aqui.
 - Custo/risco: **PhysX 2.x** (`PhysXLoader.dll`) e `min_simulation_fps = 40` indicam física atrelada ao tempo — relevante para #12.
+
+## 0.3 Patches da comunidade e ASI loader / DLL proxy (#10)
+
+Método: listagem da pasta de instalação (recursiva), `user.ini`/`game.ini`, KnownDLLs do Windows e DLLs de sistema 32-bit. Sem executar o jogo.
+
+### Estado da instalação — observado
+
+- **Nenhum** patch de comunidade, ASI loader ou DLL proxy instalado. DLLs na pasta: `d3dx9_32.dll`, `D3DX9_42.dll`, `msvcr71.dll`, `GameuxInstallHelper.dll`, `goggame-1460731213.dll` (GOG). Sem `.asi`, sem `dinput8.dll`, `d3d9.dll`, `dsound.dll` locais. Nenhuma subpasta de mods (só `000` = paks, `logo`, `_loc`).
+- `user.ini`/`game.ini` são os originais de fábrica (script/logo/idioma); não há widescreen/HD fix. O jogo está limpo: **não há conflito de nome de DLL hoje**.
+- `PhysXLoader.dll` (2.8.4.9) vem do **sistema** (`C:\Windows\SysWOW64`), não da pasta do jogo.
+
+### Candidatos a DLL proxy — observado
+
+| DLL | Importada por | KnownDLL? | Proxy local carregado? |
+|---|---|---|---|
+| `dinput8.dll` | import estático | não | **sim** (pasta do exe tem prioridade) → ponto de entrada natural do Ultimate ASI Loader, como no CoC |
+| `d3d9.dll` | `LoadLibraryA` em tempo de execução (ver 0.2) | não | sim, se carregada por nome simples |
+| `dsound.dll` | import estático (ordinal) | não | sim |
+| `D3DX9_42.dll` | import estático | não | já existe um local (versão da Microsoft, 2010) |
+
+KnownDLLs desta máquina (Windows 11) não incluem nenhuma delas.
+
+### Risco de conflito — resumo
+
+- **Baixo.** Sem patch/loader prévio, `dinput8.dll` local como ASI loader não colide com nada. O CoC tinha o loader embutido em `Engine\dinput8.dll`; aqui seria instalado por nós.
+- Se o usuário instalar depois um widescreen/HD fix (o formato típico é `.asi` + loader em `dinput8.dll` ou `d3d9.dll`), pode haver **colisão de nome**: usar um único loader e carregar o nosso `.asi` por ele.
+- Hookar o `Present` real (via device dummy, vtable) e não o device do jogo, para ficar depois de qualquer pós-processo de patch (lição do CoC). Hoje sem patch, o cuidado vale só se um for instalado.
+- A pasta GOG usa **msvcr71.dll** local: o `.asi` não deve depender do CRT do jogo (linkar estático).
+- Antes de instalar qualquer loader: backup da pasta (`build/backup/`), igual ao CoC.
