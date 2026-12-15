@@ -1,4 +1,4 @@
-// Plugin so de log (#17, #18, #19): hooks de camera e Present, sem alterar o comportamento do jogo.
+// Plugin de log (#17, #18, #19): hooks de camera e Present. A entrega ao headset (#20) fica em xr.cpp.
 // Enderecos validos apenas para o game.exe de SHA-1 kExeSha1 (docs/00-descoberta.md).
 #include <windows.h>
 #include <wincrypt.h>
@@ -11,13 +11,12 @@
 #include <cstring>
 #include <MinHook.h>
 
-namespace {
-
-const char kExeSha1[] = "68cd30df543a5003809605e7108e17e3594459da";
+#include "log.h"
+#include "xr.h"
 
 // ---------------------------------------------------------------- log
-CRITICAL_SECTION g_logLock;
-FILE* g_log = nullptr;
+static CRITICAL_SECTION g_logLock;
+static FILE* g_log = nullptr;
 
 void Log(const char* fmt, ...) {
     if (!g_log) return;
@@ -34,6 +33,10 @@ void Log(const char* fmt, ...) {
     fflush(g_log);
     LeaveCriticalSection(&g_logLock);
 }
+
+namespace {
+
+const char kExeSha1[] = "68cd30df543a5003809605e7108e17e3594459da";
 
 void OpenLog(HMODULE self) {
     char path[MAX_PATH];
@@ -409,6 +412,15 @@ bool Hook(const char* name, void* target, void* detour, void** original) {
     return s == MH_OK;
 }
 
+// Encerra o OpenXR enquanto as threads ainda existem (no DLL_PROCESS_DETACH ja seria tarde).
+using ExitProcessFn = void(WINAPI*)(UINT);
+ExitProcessFn oExitProcess;
+void WINAPI hkExitProcess(UINT code) {
+    Log("ExitProcess(%u)", code);
+    xr::Shutdown();
+    oExitProcess(code);
+}
+
 bool ExeMatches() {
     char path[MAX_PATH];
     if (!GetModuleFileNameA(nullptr, path, MAX_PATH)) return false;
@@ -470,6 +482,8 @@ ResetFn oReset;
 SetTransformFn oSetTransform;
 SetVsConstFn oSetVsConst;
 CreateDeviceFn oCreateDevice;
+using SetGammaRampFn = void(STDMETHODCALLTYPE*)(IDirect3DDevice9*, UINT, DWORD, const D3DGAMMARAMP*);
+SetGammaRampFn oSetGammaRamp;
 CreateD3D9Fn oCreateD3D9;
 
 void LogParams(const char* what, const D3DPRESENT_PARAMETERS& p) {
@@ -484,7 +498,11 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* d, const RECT* s, const RE
                                     const RGNDATA* r) {
     Count(kPresentDevice);
     SampleFrame();
-    return oPresent(d, s, dst, w, r);
+    xr::OnPresent(d);
+    HRESULT hr = oPresent(d, s, dst, w, r);
+    static HRESULT last = S_OK;
+    if (hr != last) Log("Present -> 0x%08lx", last = hr);
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE hkChainPresent(IDirect3DSwapChain9* c, const RECT* s, const RECT* dst,
                                          HWND w, const RGNDATA* r, DWORD f) {
@@ -494,6 +512,7 @@ HRESULT STDMETHODCALLTYPE hkChainPresent(IDirect3DSwapChain9* c, const RECT* s, 
 HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* p) {
     Count(kReset);
     if (p) LogParams("Reset", *p);
+    xr::ReleaseDevice();
     HRESULT hr = oReset(d, p);
     Log("Reset -> 0x%08lx", hr);
     return hr;
@@ -511,6 +530,15 @@ HRESULT STDMETHODCALLTYPE hkSetVsConst(IDirect3DDevice9* d, UINT reg, const floa
     return oSetVsConst(d, reg, v, n);
 }
 
+void STDMETHODCALLTYPE hkSetGammaRamp(IDirect3DDevice9* d, UINT chain, DWORD flags,
+                                      const D3DGAMMARAMP* r) {
+    static int calls = 0;
+    if (r && calls++ < 10)  // so os primeiros: a rampa de tela cheia nao entra na copia (#21)
+        Log("SetGammaRamp: flags=0x%lx vermelho[64]=%u [128]=%u [192]=%u [255]=%u", flags, r->red[64],
+            r->red[128], r->red[192], r->red[255]);
+    oSetGammaRamp(d, chain, flags, r);
+}
+
 void* Slot(void* com, int index) { return (*static_cast<void***>(com))[index]; }
 
 void HookDevice(IDirect3DDevice9* dev) {
@@ -519,6 +547,8 @@ void HookDevice(IDirect3DDevice9* dev) {
     done = true;
     Hook("Device::Reset", Slot(dev, 16), hkReset, reinterpret_cast<void**>(&oReset));
     Hook("Device::Present", Slot(dev, 17), hkPresent, reinterpret_cast<void**>(&oPresent));
+    Hook("Device::SetGammaRamp", Slot(dev, 21), hkSetGammaRamp,
+         reinterpret_cast<void**>(&oSetGammaRamp));
     Hook("Device::SetTransform", Slot(dev, 44), hkSetTransform,
          reinterpret_cast<void**>(&oSetTransform));
     Hook("Device::SetVertexShaderConstantF", Slot(dev, 94), hkSetVsConst,
@@ -536,6 +566,7 @@ HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTY
                                          IDirect3DDevice9** out) {
     Log("CreateDevice: adapter=%u tipo=%d foco=%p behavior=0x%lx", adapter, type, focus, behavior);
     if (p) LogParams("CreateDevice", *p);
+    xr::ReleaseDevice();
     HRESULT hr = oCreateDevice(d3d, adapter, type, focus, behavior, p, out);
     Log("CreateDevice -> 0x%08lx device=%p", hr, out ? *out : nullptr);
     if (SUCCEEDED(hr) && out && *out) HookDevice(*out);
@@ -543,7 +574,13 @@ HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTY
 }
 
 IDirect3D9* WINAPI hkCreateD3D9(UINT sdk) {
-    IDirect3D9* d3d = oCreateD3D9(sdk);
+    // Guarda: se o 9On12 chamar Direct3DCreate9 por dentro, vai direto ao original.
+    static thread_local bool inside = false;
+    if (inside) return oCreateD3D9(sdk);
+    inside = true;
+    IDirect3D9* d3d = xr::Create9(sdk);
+    if (!d3d) d3d = oCreateD3D9(sdk);
+    inside = false;
     Log("Direct3DCreate9(%u) -> %p (chamador %p)", sdk, d3d, _ReturnAddress());
     static bool done = false;
     if (d3d && !done) {
@@ -563,13 +600,17 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     InitializeCriticalSection(&g_sampleLock);
     QueryPerformanceFrequency(&g_qpcFreq);
     OpenLog(self);
-    Log("shvr: plugin so de log carregado");
+    Log("shvr: plugin carregado (#20)");
+    xr::Load(self);
     MH_STATUS s = MH_Initialize();
     if (s != MH_OK) {
         Log("MH_Initialize: %s", MH_StatusToString(s));
         return TRUE;
     }
     HookGame();
+    if (void* exitProcess = reinterpret_cast<void*>(
+            GetProcAddress(GetModuleHandleA("kernel32.dll"), "ExitProcess")))
+        Hook("ExitProcess", exitProcess, hkExitProcess, reinterpret_cast<void**>(&oExitProcess));
     // A referencia a Direct3DCreate9 torna a d3d9.dll import estatico deste .asi, ja carregada
     // aqui. O endereco vem do GetProcAddress: &Direct3DCreate9 e o stub de import deste modulo.
     static void* volatile forceImport = reinterpret_cast<void*>(&Direct3DCreate9);
