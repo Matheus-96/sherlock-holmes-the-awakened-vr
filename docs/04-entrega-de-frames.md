@@ -54,3 +54,57 @@ Logs: `build/logs/shvr-sessao6-9on12.log`, `shvr-sessao7-semheadset.log` e `shvr
 Log: `build/logs/shvr-sessao8-headset.log` (local, fora do git).
 
 Fica para a #21: custo da ponte e FPS, engasgos, painel curvo, gamma e taxa (72 Hz).
+
+## 4.2 Tela de cinema (#21)
+
+Estado: implementada, **não testada no headset**.
+
+### O que mudou
+
+| Item | Como ficou |
+|---|---|
+| Caminho de cópia `separado` (padrão) | a thread do jogo copia o estágio para uma textura D3D12 nossa; a thread XR leva essa textura ao swapchain. A thread do jogo não chama o OpenXR |
+| Caminho `direto` (o da 4.1) | mantido para comparar no headset; `F8` alterna |
+| Painel | curvo (`XR_KHR_composition_layer_cylinder`) por padrão; `F7` alterna com o plano |
+| Taxa | pede 72 Hz se o runtime anunciar; registra a lista de taxas e as mudanças. Nas lições do CoC o pedido sozinho não mudou a taxa |
+| Gamma | registra cada mudança da rampa. Nenhum passe de gamma |
+| Tempos | a cada 375 quadros, média/máximo por etapa (`stretch`, `unwrap`, `lock`, `acquire`, `waitimg`, `fence`, `submit`, `release`, `return`) |
+| Espera do swapchain expirada | pula o quadro; antes desligava a ponte |
+
+Chaves novas em `[XR]` (o padrão vale mesmo num `shvr.ini` antigo): `Curved=1`, `CurveKey=118`, `Decouple=1`, `PathKey=119`, `RefreshRate=72` (0 = não pedir), `Roundtrip=1` (só com `Mode=1`: 0 = sem `unwrap`/`return` por quadro).
+
+[hipótese] O custo medido na 4.1 (15 a 27 ms) vem de a thread do jogo esperar o headset no caminho `direto`.
+
+### Engasgos no menu, sem headset — observado (2026-12-15)
+
+Uma execução de ~40 s por linha. "Segundo ruim" = segundo com algum quadro > 25 ms, ignorando os 8 primeiros.
+
+| Configuração | Segundos ruins |
+|---|---|
+| D3D9 comum (`Mode=2` sem headset) | 0 de 32 |
+| 9On12, `direto` | 10 de 32 |
+| 9On12, `separado` | 12 de 32 e 9 de 32 |
+| 9On12, sem `unwrap`/`return` (`Roundtrip=0`) | 13 de 32 e 11 de 32 |
+
+- Os engasgos continuam sem `unwrap`/`return` e sem cópia D3D12: não vêm deles. [hipótese] Vêm do próprio D3D9On12 (o `StretchRect` para o estágio ainda rodava).
+- Média de 74 fps em todas; máximo de ~29,6 ms.
+- Ida e volta por quadro em média 0,5 a 0,6 ms nos dois caminhos.
+- A primeira execução `direto` parou de apresentar após ~10 s (0 fps até o fim, 3 `CreateDevice`) e precisou ser encerrada à força. A repetição com a mesma configuração foi normal. Causa **não identificada**; [hipótese] perda de foco em tela cheia.
+- As outras seis execuções saíram com código 0.
+
+Logs: `build/logs/shvr-4.2-*.log` (locais, fora do git).
+
+### Roteiro no headset
+
+`F11` antes de cada passo (marca o log).
+
+1. No app Virtual Desktop, escolher 72 fps antes de conectar.
+2. Abrir o jogo e olhar o menu por ~20 s.
+3. Carregar um save e andar ~1 min. Fluido?
+4. `F8` (caminho `direto`), andar ~30 s, `F8` de novo. Dá para notar a diferença?
+5. `F7` (plano), olhar, `F7` de novo. Qual é melhor?
+6. Se o jogo tiver ajuste de brilho/gamma, mudar e ver se a imagem no headset muda.
+7. Comparar cor e brilho com o monitor; julgar tamanho, distância e conforto.
+8. Sair pelo menu do jogo.
+
+Não se sabe se o jogo usa `F7` ou `F8`; se usar, dá para trocar no `shvr.ini`.

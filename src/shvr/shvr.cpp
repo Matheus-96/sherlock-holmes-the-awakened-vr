@@ -1,4 +1,4 @@
-// Plugin de log (#17, #18, #19): hooks de camera e Present. A entrega ao headset (#20) fica em xr.cpp.
+// Plugin de log (#17, #18, #19): hooks de camera e Present. A entrega ao headset (#20, #21) fica em xr.cpp.
 // Enderecos validos apenas para o game.exe de SHA-1 kExeSha1 (docs/00-descoberta.md).
 #include <windows.h>
 #include <wincrypt.h>
@@ -532,10 +532,15 @@ HRESULT STDMETHODCALLTYPE hkSetVsConst(IDirect3DDevice9* d, UINT reg, const floa
 
 void STDMETHODCALLTYPE hkSetGammaRamp(IDirect3DDevice9* d, UINT chain, DWORD flags,
                                       const D3DGAMMARAMP* r) {
-    static int calls = 0;
-    if (r && calls++ < 10)  // so os primeiros: a rampa de tela cheia nao entra na copia (#21)
-        Log("SetGammaRamp: flags=0x%lx vermelho[64]=%u [128]=%u [192]=%u [255]=%u", flags, r->red[64],
-            r->red[128], r->red[192], r->red[255]);
+    static D3DGAMMARAMP last;
+    static int logged = 0;
+    // so quando muda: a rampa de tela cheia nao entra na copia; precisamos saber se o brilho a usa (#21)
+    if (r && logged < 200 && (!logged || memcmp(&last, r, sizeof(last)) != 0)) {
+        last = *r;
+        ++logged;
+        Log("SetGammaRamp: flags=0x%lx vermelho[64]=%u [128]=%u [192]=%u [255]=%u verde[128]=%u azul[128]=%u",
+            flags, r->red[64], r->red[128], r->red[192], r->red[255], r->green[128], r->blue[128]);
+    }
     oSetGammaRamp(d, chain, flags, r);
 }
 
@@ -600,7 +605,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     InitializeCriticalSection(&g_sampleLock);
     QueryPerformanceFrequency(&g_qpcFreq);
     OpenLog(self);
-    Log("shvr: plugin carregado (#20)");
+    Log("shvr: plugin carregado (#21)");
     xr::Load(self);
     MH_STATUS s = MH_Initialize();
     if (s != MH_OK) {
