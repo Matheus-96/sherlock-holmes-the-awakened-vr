@@ -47,4 +47,4 @@ Jogo inteiro, do começo ao fim, no headset, com estéreo, room-scale, controles
 ## Regras
 
 - Toda opção que reduz qualidade ou arrisca estabilidade tem chave no ini.
-- Nenhuma fase começa sem autorização; só o usuário aprova e fecha issues.
+- Nenhuma fase começa sem autorização; só o usuário aprova; o agente pode fechar issues já encerradas.
