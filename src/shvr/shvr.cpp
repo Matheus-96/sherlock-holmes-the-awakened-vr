@@ -205,8 +205,8 @@ void WatchCamera(const BYTE* cam) {
             memcpy(last, now, sizeof(now));
             Log("proj19c: _11=%.4f _22=%.4f _33=%.6f _34=%.1f _43=%.6f _44=%.1f near=%.4f far=%.2f",
                 m[0], m[5], m[10], m[11], m[14], m[15],
-                *reinterpret_cast<const float*>(0x007D3D90),
-                *reinterpret_cast<const float*>(0x007D3D94));
+                *reinterpret_cast<const float*>(0x007D3D94),
+                *reinterpret_cast<const float*>(0x007D3D90));
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }

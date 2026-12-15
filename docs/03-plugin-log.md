@@ -113,11 +113,40 @@ Logs: `build/logs/shvr-sessao3.log` e `game-sessao3.log` (locais, fora do git).
 | 8 | `0x4ED6E0`: câmeras automáticas por área [hipótese: 3ª pessoa] |
 
 - **Câmera do jogador:** o objeto `"default"` no modo `Game` (fonte 4). Diálogo usa a mesma fonte, o que bate com a sessão da 3.2.
-- **Controller** = `*(*(0x7DA290)+0x14)`: `+0x00` posição, `+0x0C` avanço ao longo da direção [hipótese: 0 em 1ª pessoa], `+0x3C` rotação (quaternion), `+0x58` altura dos olhos. Posição da câmera = posição + (0, `+0x58`, 0) + avanço, mais o que um componente do personagem altera [hipótese: balanço do passo].
+- **Controller** = `*(*(0x7DA290)+0x14)`: `+0x00` deslocamento local (**não** é a posição no mundo: ficou em 0,0,0), `+0x0C` avanço ao longo da direção, `+0x3C` rotação (quaternion), `+0x58` altura dos olhos. O `0x411220` monta (0, `+0x58`, 0) + `+0x00` e passa o resultado ao componente do personagem (`*(personagem+0x4C4)`, método `+0x7C`), que [hipótese] o leva para o mundo.
 - **`+0x224` e o -1 (pendência da 3.2):** o update zera `+0x224`; o CamSet passa -1 e `0x4F30E0` troca pelo FOV padrão (`0x4F3010`: config `camera`, senão 73). Se é igual a `+0x220`, nada muda. Sem efeito por quadro.
-- **Mão [hipótese, a confirmar no log]:** a projeção própria (camera`+0x19C`, montada em `0x4F3440`) tem `_34 = -1`, então a câmera olha para **-linha2** do transform: mundo de **mão direita**, Y para cima. `_33 = near/(far-near)` sugere Z invertido (perto = 1, longe = 0), o que importa para o estéreo.
+- **Projeção:** a própria (camera`+0x19C`, montada em `0x4F3440`) tem `_34 = -1`; `0x7D3D90` = far e `0x7D3D94` = near.
 - O `eyeHeight` lido em `0x4C48E0` é de um domo (céu), não do jogador.
 
 ### Log acrescentado
 
 `jogo:` por segundo (modo, fonte, posição e altura dos olhos do controller, câmera menos controller); `modo:` no quadro em que o modo ou a fonte muda; `proj19c:` quando a projeção da câmera muda de forma; `_33/_34/_43` e a 3ª coluna da VIEW na linha `d3d:`; `MARK n` a cada F11.
+
+### Sessão de gameplay — observado (2026-12-15, ~2 min, na tela)
+
+| Item | Resultado |
+|---|---|
+| Câmera do jogador | modo `Game`(1), fonte 4, 1 CamSet por quadro |
+| Eixos | `linha0` = direita, `linha1` = cima, `linha2` = **trás**; a câmera olha para `-linha2` |
+| Mão | **direita**, Y para cima: `linha0 × linha1 = linha2` (erro máximo 0,0012); `_34 = -1` na projeção da câmera e na do `SetTransform` |
+| Movimento | para a frente: cosseno com `-linha2` de 0,97 a 1,00; para a direita: com `linha0` de 0,97 a 1,00 |
+| Escala | **1 unidade = 1 m**: olhos a 1,703 acima do deslocamento do personagem; andar a ~2,5 u/s |
+| Projeção | near 0,1, far 1500, Z comum (`_33 = f/(n-f)`), FOV horizontal 73 |
+| VIEW | nos segundos com uma só VIEW, a 3ª coluna é igual à `linha2` e a posição é a do CamSet |
+
+Para o OpenXR: mesma convenção (mão direita, Y para cima, -Z para a frente, metros), com o transform da câmera sendo [hipótese] a pose direita/cima/trás + posição.
+
+### Modos vistos na sessão
+
+| Horário | Modo / fonte | Leitura |
+|---|---|---|
+| 20:13:46 | `Game` / 4 | gameplay |
+| 20:14:38 a 20:14:55 | sem CamSet (o modo não mudou) | [hipótese] tela 2D ou menu |
+| 20:15:15 a 20:15:19 | `Dialog` / 4, com 2,4 s de fonte 5 (blender ligado) | conversa; o blender move a câmera dentro do diálogo |
+| 20:15:28 a 20:15:34 | `3d` / 8 | câmera parada em outro ponto [hipótese: 3ª pessoa ou câmera de área] |
+
+- `+0x224` ficou 0 e o FOV 73 a sessão inteira, também com o blender ligado.
+- O usuário marcou 8 passos com F11. **A correspondência entre marcas e passos do roteiro não foi confirmada**, então não se sabe o que era 3ª pessoa, inventário, mapa e cutscene.
+
+Logs: `build/logs/shvr-sessao4.log` e `game-sessao4.log` (locais, fora do git).
+
