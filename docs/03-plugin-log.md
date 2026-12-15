@@ -110,7 +110,7 @@ Logs: `build/logs/shvr-sessao3.log` e `game-sessao3.log` (locais, fora do git).
 | 0, 1 | mantém o anterior (camera`+0xEC`) |
 | 4 | `0x411220`: **controller do personagem principal** ("Can't get main controller: Set main character first") |
 | 5 | `0x4F2140`: blender de animações de câmera [hipótese: cutscenes] |
-| 8 | `0x4ED6E0`: câmeras automáticas por área [hipótese: 3ª pessoa] |
+| 8 | `0x4ED6E0`: câmeras automáticas por área (3ª pessoa, ver sessão abaixo) |
 
 - **Câmera do jogador:** a única câmera atualizada por quadro (chamador `0x4F3A1F`), no modo `Game` (fonte 4). Diálogo usa a mesma fonte, o que bate com a sessão da 3.2. O nome no início da struct não serve de identificador: nas sessões da 3.1 e 3.2 saiu `"default"`, na da 3.3 saiu vazio (observado).
 - **Controller** = `*(*(0x7DA290)+0x14)`: `+0x00` deslocamento local (**não** é a posição no mundo: ficou em 0,0,0), `+0x0C` avanço ao longo da direção, `+0x3C` rotação (quaternion), `+0x58` altura dos olhos. O `0x411220` monta (0, `+0x58`, 0) + `+0x00` e passa o resultado ao componente do personagem (`*(personagem+0x4C4)`, método `+0x7C`), que [hipótese] o leva para o mundo.
@@ -147,9 +147,28 @@ Para o OpenXR: mesma convenção (mão direita, Y para cima, -Z para a frente, m
 | 20:15:28 a 20:15:34 | `3d` / 8 | câmera parada em outro ponto [hipótese: 3ª pessoa ou câmera de área] |
 
 - `+0x224` ficou 0 e o FOV 73 a sessão inteira, também com o blender ligado.
-- O usuário marcou 8 passos com F11. **A correspondência entre marcas e passos do roteiro não foi confirmada**, então não se sabe o que era 3ª pessoa, inventário, mapa e cutscene.
+- As 8 marcas F11 desta sessão foram feitas fora de ordem; os passos foram refeitos na sessão seguinte.
 
 **RenderScene (`0x4AC3B0`) disparou nesta sessão** (cerca de 1 por quadro em gameplay e diálogo, 6684 chamadas), ao contrário das sessões da 3.1 e 3.2. CamApply continua em 0. [hipótese] É render para textura (reflexo) que depende da área; importa para o estéreo (Fase 5).
 
 Logs: `build/logs/shvr-sessao4.log` e `game-sessao4.log` (locais, fora do git).
+
+### Sessão dos modos de tela — observado (2026-12-15, ~2,5 min)
+
+Roteiro com um F11 antes de cada passo. A coluna "passo" é o roteiro pedido ao usuário; só as linhas 1 e 5 são confirmadas pelo próprio log.
+
+| F11 | Passo | O que o log mostra |
+|---|---|---|
+| 1 | 3ª pessoa e volta | modo `3d` / fonte 8 por 11 s; câmera parada em pontos fixos, que saltam quando o personagem anda; volta a `Game` / 4 |
+| 2 | inventário [hipótese] | ~2 s sem CamSet com ~75 quadros/s; modo continua `Game` |
+| 3 | mapa ou diário [hipótese] | trechos de 3 s, 5 s e 16 s sem CamSet; modo continua `Game`; 1 s de `3d` no meio |
+| 4 | examinar objeto [hipótese] | nenhuma troca de modo nem trecho sem CamSet (só o personagem andando) |
+| 5 | conversa | `Dialog` / 4, depois fonte 5 (blender) por ~7 s, e volta a `Game` |
+| 6 | não confirmado | dois trechos curtos sem CamSet; modo continua `Game` |
+
+- **3ª pessoa é o modo `3d`** (câmeras automáticas por área). Em 1ª pessoa o modo é `Game`.
+- **Telas 2D não trocam o modo de câmera.** Nelas o `Present` segue a ~75/s e CamSet e RenderScene ficam em 0. [hipótese] Serve para o mod escolher o painel (Fase 5).
+- Houve também trechos sem nenhum quadro (de 3 a 7 s), [hipótese] janela sem foco.
+
+Logs: `build/logs/shvr-sessao5.log` e `game-sessao5.log` (locais, fora do git).
 
