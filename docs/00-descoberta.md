@@ -165,3 +165,29 @@ Fonte: **relato do usuário** (conhecimento do jogo, não medido nem visto por m
 
 - [ ] Screenshots dos tipos de tela (gameplay 1ª pessoa, diálogo, inspeção, inventário, menu, mapa/minigame) — opcional, ajuda o grill.
 - [ ] Quais minigames **não** são 2D (confirmar jogando).
+
+## 0.5 Limite de FPS (#12)
+
+Método: PresentMon 2.6.1 (assinado pela Intel) no `game.exe`, sem hook; uma sessão de jogo (PID único), monitor 1920x1080 a 75 Hz, vsync desligado no jogo; segundo o usuário, limitadores do driver AMD também desativados.
+
+### Medido — observado
+
+- API em execução: D3D9 (`PresentRuntime`), modo `Composed: Flip`.
+- Trechos estáveis: **75 fps** (mediana 13,33 ms), igual ao refresh do monitor.
+- Mediana por frame: ~11 ms dentro do `Present`, CPU ocupada ~2 ms, GPU ~0,4 ms. Há muita folga; o limite é espera no `Present`, não desempenho.
+- Um trecho de 30 s da captura teve média de **116 fps**: o jogo apresenta acima de 75 em alguma tela. **Não se sabe qual** (menu, carregamento ou gameplay), então isso não valida física acima de 75.
+- O monitor oferece só 59/60/75 Hz em 1080p.
+
+### Comportamento — [relato]
+
+- Jogando nessa configuração, **tudo normal** (no CoC o teto era 60).
+
+### Conclusão e pendência
+
+- **75 fps é seguro** neste jogo. **Acima de 75 em gameplay: não testado.**
+- Quem segura o `Present` em 75 com vsync desligado não foi identificado [hipótese: apresentação em tela cheia/composição ou o próprio jogo].
+- Retestar na Fase 4, com o mod controlando o `Present`, ou pelo Virtual Desktop a 90 Hz. `game.ini`: `min_simulation_fps = 40` (piso de simulação).
+
+### Achado: log do próprio jogo — observado
+
+`%APPDATA%\Games\sherlock holmes - the awakened - remastered\log\game.log` registra resolução/refresh e tem as flags `[debug] input_log`, `script_call_log`, `quest_log` ativas. Pode ajudar na Fase 3 (identificar telas e cutscenes) antes de hookar. Não analisado em detalhe; é reescrito durante o uso, então copiar antes de analisar.
