@@ -68,7 +68,7 @@ O `shvr.log` passou a ter, a cada segundo: linha `s:` (FPS, menor/maior tempo de
 - **Chamador por quadro:** `0x4F3A1F` (retorno da chamada em `0x4F3A1A`), 1 CamSet por quadro. O outro (`0x4F41D5`, construtor) apareceu uma vez. Confirma a [hipótese] da 3.1.
 - **Uma só câmera** (`"default"`) na sessão.
 - **FOV:** `+0x220` = 73,000 constante, em graus. A PROJECTION dá fovY 45,197° e aspecto 1,7778; `2·atan(tan(73°/2)·9/16)` = 45,20°. Logo `+0x220` é o **FOV horizontal**.
-- `+0x224` = 0: a conversão pela razão dentro do CamSet fica desligada (pelo decompile).
+- `+0x224` = 0. Pelo decompile, o CamSet então usa -1 como alvo e, como `+0x220` é 73, chama a rotina de projeção `0x4F30E0` com -1 a cada quadro. O efeito desse -1 não foi analisado (#19).
 - **Transform do CamSet (EDX):** 3x4, três linhas de base e depois a posição no mundo. Nos segundos sem PROJECTION em perspectiva, a posição da VIEW é igual à do CamSet.
 - `SetTransform`: em parte do tempo, 2 VIEW + 2 PROJECTION por quadro e a última VIEW na origem; em outra, 1 VIEW na posição da câmera e nenhuma PROJECTION. [hipótese] O segundo par é o céu, desenhado só quando aparece.
 - `CreateDevice` foi chamado duas vezes (início e durante o carregamento).
