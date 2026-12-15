@@ -32,3 +32,31 @@ Consequências: o runtime XR e o `.asi` precisam ser **32-bit** (mesmo caso do C
 
 `game.exe`, `game.ini`, `user.ini`, `data.txt`, `shaders.0050`, `splash_screen.dds`, `d3dx9_32.dll`, `D3DX9_42.dll`, `msvcr71.dll`, `language_setup.exe`, DLLs/`.info`/`.hashdb` do GOG. Subpastas: `000` (paks), `logo`, `_loc`.
 Nenhum `dinput8.dll`/`d3d9.dll`/`.asi` na raiz (detalhe em #10).
+
+## 0.2 API gráfica (#9)
+
+Método: parse da tabela de imports do `game.exe` (PE32, import + delay-import) e busca de strings no binário. Sem decompilar; sem executar o jogo.
+
+### Imports estáticos — observado
+
+| DLL | Funções |
+|---|---|
+| `d3dx9_42.dll` | 15: `D3DXMatrixInverse`, `D3DXMatrixTranspose`, `D3DXPlaneFromPointNormal`, `D3DXPlaneTransform`, `D3DXCreateRenderToSurface`, `D3DXCreateBuffer`, `D3DXGetShaderConstantTable`, `D3DXCreateTextureFromFileInMemoryEx`, `D3DXCreateCubeTextureFromFileInMemory`, `D3DXFillTexture`, `D3DXFillCubeTexture`, `D3DXCheck*Requirements`, `D3DXGetImageInfoFromFileInMemory`, `D3DXSaveTextureToFileInMemory` |
+| `DINPUT8.dll` | `DirectInput8Create` |
+| `DSOUND.dll` | só ordinal `#11` [hipótese: `DirectSoundCreate8`] |
+| `PhysXLoader.dll` | `NxCreatePhysicsSDKWithID`, `NxGetCookingLib`, `NxGetUtilLib`, `NxReleasePhysicsSDK` (**NVIDIA PhysX 2.x**) |
+| `KERNEL32` (69), `USER32` (42), `GDI32` (3), `ADVAPI32`, `SHELL32`, `VERSION`, `MSVCR71` (131) | — |
+
+**Não há import estático de `d3d9.dll`.** Não há delay-imports.
+
+### Strings no binário — observado
+
+- Presentes: `d3d9.dll`, `Direct3DCreate9` (sem `Ex`), `LoadLibraryA`, `GetProcAddress`, `d3dx9_42.dll`.
+- Ausentes: `d3d8`, `d3d10`, `d3d11`, `dxgi`, `opengl32`.
+
+### Conclusão
+
+- **Direct3D 9** (`IDirect3D9`, **não** `Ex`), carregado em tempo de execução por `LoadLibraryA("d3d9.dll")` + `GetProcAddress("Direct3DCreate9")` [hipótese de fluxo; confirmar por xref na Fase 3]. Matrizes pelo `D3DX9_42` (importado) — a pasta traz também `d3dx9_32.dll`, sem import estático (uso a verificar).
+- Implicação: um proxy `d3d9.dll` na pasta do jogo seria carregado pelo `LoadLibraryA` (mesma pasta tem prioridade); alternativa é hook de `Direct3DCreate9` via ASI. Ver conflitos em #10.
+- **Rota de entrega**: a mesma do CoC — D3D9 comum no jogo (não `Ex`, pois o `Direct3DCreate9Ex` crashou no CoC) + **D3D9On12** para entregar ao OpenXR em processo 32-bit. **[hipótese]**, a provar na Fase 4 (#20). Esta rota depende de Windows 10+ (`d3d9on12`), presente aqui.
+- Custo/risco: **PhysX 2.x** (`PhysXLoader.dll`) e `min_simulation_fps = 40` indicam física atrelada ao tempo — relevante para #12.
