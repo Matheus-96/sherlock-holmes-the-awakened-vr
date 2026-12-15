@@ -131,3 +131,33 @@ O texto de interface (para legendas/HUD no mod) vem dos `<lang>.pak`; formato in
 ### Conclusão
 
 Entrada hookável por DirectInput8; vídeo Bink interno (sem dependência de codec do Windows); áudio DirectSound+Ogg; paks próprios. Nenhum bloqueio para o mod PC. Pendências confirmadas só no jogo rodando: onde o `.bik` fica, que telas leem teclado por Win32.
+
+## 0.6 Perfil do jogo (#13)
+
+Fonte: **relato do usuário** (conhecimento do jogo, não medido nem visto por mim). Confiança: **[relato]** = dito pelo usuário, ainda não verificado em sessão; **[hipótese]** = inferência minha. Itens em aberto no fim.
+
+### Câmera — [relato]
+
+- O jogo permite jogar em **1ª e 3ª pessoa** (alternável).
+
+### Cutscenes — [relato]
+
+- **Renderizadas em jogo** (motor), não pré-gravadas. Implicação [hipótese]: a câmera do jogo é tomada por script durante a cena, então dá para detectar o modo por estado de câmera (lição do CoC: cutscenes que tomam a câmera → contador/estado) e ainda aproveitar estéreo real nelas; só vídeos Bink (0.4) seriam tela plana.
+
+### Telas próprias — [relato]
+
+- Há momentos de **inspeção de objeto/pista em tela própria** (câmera/UI dedicada) → candidatos a **painel curvo** (mesma lógica do CoC para menus).
+- **Inventário é 2D sobreposto** à tela → **precisa de alternativa em VR**. Ideia do usuário: algo parecido com a **roda de armas** feita no CoC (menu radial em torno da mão/controle, seleção por gesto/analógico). Decisão fica para a Fase 1 (#14); registrada aqui como entrada do grill.
+
+### Efeitos no escopo (entrada para a #14) — [hipótese]
+
+- Com 1ª pessoa jogável **e** cutscenes no motor, o **estéreo real (nível C) é possível** em gameplay e cutscenes; a 3ª pessoa precisa decidir se a cabeça controla a câmera de 3ª (provável: só 1ª pessoa em VR, 3ª como opção de tela de cinema).
+- HUD/inventário/inspeção 2D → camada de painel separada desde o começo (lição "HUD e legendas" do CoC).
+
+### Em aberto (precisa de jogo rodando)
+
+- [ ] Quantas câmeras o motor tem e qual é a do jogador (Fase 3, #19).
+- [ ] Diálogos: câmera fixa, cortes entre planos, ou câmera livre?
+- [ ] A 3ª pessoa é câmera orbital livre ou fixa por cenário?
+- [ ] Mapa, minigames e tela de dedução: se tomam a tela inteira.
+- [ ] Screenshots dos tipos de tela (gameplay 1ª/3ª, diálogo, inspeção, inventário, menu).
