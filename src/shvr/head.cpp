@@ -243,6 +243,17 @@ bool GameView(float xf[12]) {
     return true;
 }
 
+bool HandPose(int side, headmath::Pose* world) {
+    if (side < 0 || side > 1 || !g_cam || !g_apply || !g_haveOut || !g_head.hand[side].valid) return false;
+    const headmath::Pose& rel = g_head.hand[side].rel;
+    float yaw[4], off[3];
+    headmath::YawQuat(headmath::YawOfRight(g_orig), yaw);
+    headmath::Mul(yaw, rel.q, world->q);
+    headmath::Rotate(yaw, rel.p, off);
+    for (int i = 0; i < 3; ++i) world->p[i] = g_orig[9 + i] + off[i];
+    return true;
+}
+
 void WalkDirection(float* dir, int path) {
     if (g_bodyYaw == 0) return;
     __try {

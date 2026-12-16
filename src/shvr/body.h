@@ -6,9 +6,10 @@
 namespace body {
 void Load(HMODULE self);  // [Body] do shvr.ini
 void Install();           // depois do SHA-1; confere o prologo e so hooka com Show=1
-// Comeco do RenderFrame, antes da 1a passada: colapsa os ossos do ator visto no quadro anterior.
+// Comeco do RenderFrame, antes da 1a passada: colapsa os ossos do ator visto no quadro anterior
+// ([Body] ArmsOnly) e leva as maos aos controles ([Body] ArmIK).
 void BeginFrame();
-// Fim do RenderFrame (todas as passadas): devolve as matrizes dos ossos colapsados ([Body] ArmsOnly).
+// Fim do RenderFrame (todas as passadas): devolve as matrizes da animacao (colapso e IK).
 void EndFrame();
 void LogSecond();
 }  // namespace body

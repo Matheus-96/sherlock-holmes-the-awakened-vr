@@ -8,8 +8,11 @@
 #include "body.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
+#include "armik.h"
+#include "head.h"
 #include "log.h"
 
 namespace body {
@@ -141,6 +144,194 @@ void CollapseBones(BYTE* actor) {
     }
 }
 
+// ---------------------------------------------------------------- IK dos bracos ([Body] ArmIK)
+// As maos seguem os controles: braco, antebraco e mao resolvidos por armik::Solve no espaco do modelo,
+// e os dedos levados junto com a mao (armik::Rebase). Escreve a matriz final +0x154 no comeco do
+// RenderFrame (os dois olhos); refaz na visibilidade se o jogo refez os ossos no meio do quadro; as
+// matrizes da animacao voltam no fim do RenderFrame. Transform do ator em ator+0x1E8 (linhas: frente,
+// cima, direita; posicao em +0x20C), observado na quarta sessao Frida. docs/07-corpo-ik.md.
+const int kMaxHandChildren = 24;
+const float kDegToRad = 0.01745329252f;
+bool g_armIK = false;
+float g_ikPitch = 45 * kDegToRad;            // [Body] HandPitchDeg
+float g_ikWrist[3] = {-0.06f, 0.0f, 0.03f};  // [Body] WristOffsetCm: dedos, polegar, dorso (m)
+float g_ikTwist = 0.5f;                      // [Body] ForearmTwist
+float g_ikTestCm = 0;                        // [Body] ArmIKTestCm: maos falsas sem headset
+
+struct Arm {
+    int upper = -1, fore = -1, hand = -1;
+    int children[kMaxHandChildren];  // descendentes da mao (dedos)
+    int childCount = 0;
+};
+Arm g_arm[2];  // 0 = esquerda, 1 = direita (como xr::Head::hand)
+const BYTE* g_armActor = nullptr;
+const BYTE* g_armBones = nullptr;
+bool g_armOk = false;
+
+struct SavedBone {
+    int bone;
+    float m[kMatrixFloats];
+};
+BYTE* g_ikActor = nullptr;  // dono das matrizes guardadas, a devolver no fim do RenderFrame
+SavedBone g_ikSaved[2][3 + kMaxHandChildren];
+int g_ikSavedCount[2];
+bool g_ikHave[2];                    // lado escrito neste quadro
+float g_ikTarget[2][kMatrixFloats];  // alvo do quadro no espaco do modelo: eixos e pulso
+float g_ikWritten[2][kMatrixFloats]; // matriz da mao escrita: se mudar, o jogo refez os ossos
+float g_ikLastTarget[3], g_ikLastReach = 0;
+volatile LONG g_ikFrames, g_ikHands[2], g_ikOutOfReach[2], g_ikRedone, g_ikFailed;
+
+float* BoneMatrix(BYTE* bones, int i) { return reinterpret_cast<float*>(bones + i * kBoneStride + 0x154); }
+
+// Indices de braco, antebraco, mao e descendentes da mao (pai em +0x1C8), uma vez por ator.
+bool ResolveArms(BYTE* actor) {
+    const BYTE* bones = *reinterpret_cast<BYTE* const*>(actor + 0x520);
+    const int count = *reinterpret_cast<const int*>(actor + 0x528);
+    if (!bones || count <= 0 || count > kMaxBones) return false;
+    if (actor == g_armActor && bones == g_armBones) return g_armOk;
+    g_armActor = actor;
+    g_armBones = bones;
+    g_armOk = true;
+    static const char* const kSide[2] = {"l", "r"};
+    for (int s = 0; s < 2; ++s) {
+        Arm& arm = g_arm[s];
+        arm = Arm{};
+        char want[3][32];
+        snprintf(want[0], sizeof(want[0]), "bip01 %s upperarm", kSide[s]);
+        snprintf(want[1], sizeof(want[1]), "bip01 %s forearm", kSide[s]);
+        snprintf(want[2], sizeof(want[2]), "bip01 %s hand", kSide[s]);
+        int* slot[3] = {&arm.upper, &arm.fore, &arm.hand};
+        for (int i = 0; i < count; ++i)
+            for (int k = 0; k < 3; ++k)
+                if (!strncmp(reinterpret_cast<const char*>(bones + i * kBoneStride), want[k], 32)) *slot[k] = i;
+        if (arm.hand >= 0)
+            for (int i = 0; i < count; ++i) {
+                int p = i;
+                for (int step = 0; step < 8 && p >= 0 && p < count && p != arm.hand; ++step)
+                    p = *reinterpret_cast<const short*>(bones + p * kBoneStride + 0x1C8);
+                if (p == arm.hand && i != arm.hand && arm.childCount < kMaxHandChildren)
+                    arm.children[arm.childCount++] = i;
+            }
+        if (arm.upper < 0 || arm.fore < 0 || arm.hand < 0) g_armOk = false;
+        Log("corpo: IK braco %s: upperarm=%d forearm=%d hand=%d dedos=%d", kSide[s], arm.upper, arm.fore,
+            arm.hand, arm.childCount);
+    }
+    return g_armOk;
+}
+
+// Resolve um lado com o alvo g_ikTarget[s] e escreve. Guarda antes as matrizes atuais (as da animacao,
+// ou as que o jogo refez no meio do quadro).
+bool ApplyArm(BYTE* actor, int s) {
+    BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+    const Arm& arm = g_arm[s];
+    float u[12], f[12], h[12], ou[12], of[12], oh[12];
+    memcpy(u, BoneMatrix(bones, arm.upper), sizeof(u));
+    memcpy(f, BoneMatrix(bones, arm.fore), sizeof(f));
+    memcpy(h, BoneMatrix(bones, arm.hand), sizeof(h));
+    armik::Params prm;
+    prm.pole[0] = -0.2f;  // cotovelo para baixo, um pouco para tras e para fora
+    prm.pole[1] = -1.0f;
+    prm.pole[2] = s ? 0.4f : -0.4f;
+    prm.twistShare = g_ikTwist;
+    bool reached = false;
+    if (!armik::Solve(u, f, h, g_ikTarget[s] + 9, g_ikTarget[s], prm, ou, of, oh, &reached)) {
+        InterlockedIncrement(&g_ikFailed);
+        return false;
+    }
+    int n = 0;
+    const int ids[3] = {arm.upper, arm.fore, arm.hand};
+    for (int id : ids) {
+        g_ikSaved[s][n].bone = id;
+        memcpy(g_ikSaved[s][n++].m, BoneMatrix(bones, id), sizeof(float) * kMatrixFloats);
+    }
+    for (int k = 0; k < arm.childCount; ++k) {
+        float* m = BoneMatrix(bones, arm.children[k]);
+        g_ikSaved[s][n].bone = arm.children[k];
+        memcpy(g_ikSaved[s][n++].m, m, sizeof(float) * kMatrixFloats);
+        armik::Rebase(h, oh, m, m);
+    }
+    g_ikSavedCount[s] = n;
+    memcpy(BoneMatrix(bones, arm.upper), ou, sizeof(ou));
+    memcpy(BoneMatrix(bones, arm.fore), of, sizeof(of));
+    memcpy(BoneMatrix(bones, arm.hand), oh, sizeof(oh));
+    memcpy(g_ikWritten[s], oh, sizeof(oh));
+    g_ikActor = actor;
+    g_ikHave[s] = true;
+    if (!reached) InterlockedIncrement(&g_ikOutOfReach[s]);
+    if (s == 1) {
+        for (int i = 0; i < 3; ++i) g_ikLastTarget[i] = g_ikTarget[s][9 + i];
+        float d[3];
+        armik::Sub(g_ikTarget[s] + 9, u + 9, d);
+        g_ikLastReach = armik::Len(d);
+    }
+    return true;
+}
+
+// Mao falsa sem headset ([Body] ArmIKTestCm): grip parado a frente da camera do jogo, cabo para a
+// frente, 20 cm para o lado e 35 cm abaixo.
+bool TestGrip(int s, headmath::Pose* grip) {
+    float xf[12];
+    if (g_ikTestCm <= 0 || !head::GameView(xf)) return false;
+    headmath::YawQuat(headmath::YawOfRight(xf), grip->q);
+    const float local[3] = {s ? 0.2f : -0.2f, -0.35f, -g_ikTestCm / 100};
+    float off[3];
+    headmath::Rotate(grip->q, local, off);
+    for (int i = 0; i < 3; ++i) grip->p[i] = xf[9 + i] + off[i];
+    return true;
+}
+
+// Comeco do RenderFrame: alvos das duas maos no espaco do modelo e IK.
+void ArmsBegin(BYTE* actor) {
+    g_ikHave[0] = g_ikHave[1] = false;
+    if (!ResolveArms(actor)) return;
+    float a[12];
+    memcpy(a, actor + 0x1E8, sizeof(a));
+    for (int r = 0; r < 3; ++r)
+        if (std::fabs(armik::Len(a + 3 * r) - 1) > 0.01f) return;  // nao e uma rotacao: nao arrisca
+    bool any = false;
+    for (int s = 0; s < 2; ++s) {
+        headmath::Pose grip;
+        if (!head::HandPose(s, &grip) && !TestGrip(s, &grip)) continue;
+        float axes[9], pos[3];
+        armik::HandFromGrip(grip, s == 0, g_ikPitch, g_ikWrist, axes, pos);
+        armik::AxesToModel(a, axes, g_ikTarget[s]);
+        armik::PointToModel(a, pos, g_ikTarget[s] + 9);
+        if (ApplyArm(actor, s)) {
+            InterlockedIncrement(&g_ikHands[s]);
+            any = true;
+        }
+    }
+    if (any) InterlockedIncrement(&g_ikFrames);
+}
+
+// Na visibilidade, depois do original: se o jogo refez os ossos desde o comeco do quadro, escreve de
+// novo com o mesmo alvo.
+void ArmsRedo(BYTE* actor) {
+    if (actor != g_ikActor || *reinterpret_cast<BYTE* const*>(actor + 0x520) != g_armBones) return;
+    BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+    for (int s = 0; s < 2; ++s) {
+        if (!g_ikHave[s]) continue;
+        if (!memcmp(BoneMatrix(bones, g_arm[s].hand), g_ikWritten[s], sizeof(g_ikWritten[s]))) continue;
+        if (ApplyArm(actor, s)) InterlockedIncrement(&g_ikRedone);
+    }
+}
+
+void ArmsEnd() {
+    BYTE* actor = g_ikActor;
+    g_ikActor = nullptr;
+    const bool have[2] = {g_ikHave[0], g_ikHave[1]};
+    g_ikHave[0] = g_ikHave[1] = false;
+    if (!actor) return;
+    __try {
+        BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+        if (bones != g_armBones) return;  // o vetor mudou dentro do quadro: nao escreve
+        for (int s = 0; s < 2; ++s)
+            for (int k = 0; have[s] && k < g_ikSavedCount[s]; ++k)
+                memcpy(BoneMatrix(bones, g_ikSaved[s][k].bone), g_ikSaved[s][k].m, sizeof(float) * kMatrixFloats);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 const char* ActorName(BYTE* actor) {
     using NameFn = const char*(__thiscall*)(BYTE*);
     __try {
@@ -239,6 +430,7 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
         if (*reinterpret_cast<const DWORD*>(actor + 0x148) & 0x4) {  // vai ser desenhado
             g_seenFrame = g_frame;
             CollapseBones(actor);
+            if (g_armIK) ArmsRedo(actor);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -267,26 +459,44 @@ void Load(HMODULE self) {
     }
     g_armsOnly = GetPrivateProfileIntA("Body", "ArmsOnly", 1, path) != 0;
     g_keepClavicles = GetPrivateProfileIntA("Body", "KeepClavicles", 1, path) != 0;
+    // valores com sinal ou fracao: lidos como texto
+    char text[64];
+    g_armIK = GetPrivateProfileIntA("Body", "ArmIK", 0, path) != 0;
+    GetPrivateProfileStringA("Body", "HandPitchDeg", "45", text, sizeof(text), path);
+    const float pitchDeg = static_cast<float>(atof(text));
+    g_ikPitch = pitchDeg * kDegToRad;
+    GetPrivateProfileStringA("Body", "WristOffsetCm", "-6,0,3", text, sizeof(text), path);
+    float w[3] = {-6, 0, 3};
+    if (sscanf_s(text, "%f , %f , %f", &w[0], &w[1], &w[2]) != 3) Log("corpo: WristOffsetCm ilegivel, usando -6,0,3");
+    for (int i = 0; i < 3; ++i) g_ikWrist[i] = w[i] / 100;
+    GetPrivateProfileStringA("Body", "ForearmTwist", "0.5", text, sizeof(text), path);
+    g_ikTwist = static_cast<float>(atof(text));
+    GetPrivateProfileStringA("Body", "ArmIKTestCm", "0", text, sizeof(text), path);
+    g_ikTestCm = static_cast<float>(atof(text));
     Log("corpo: Show=%d HideParts=%d nomes ArmsOnly=%d KeepClavicles=%d", g_show, g_hideNameCount,
         g_armsOnly, g_keepClavicles);
+    Log("corpo: ArmIK=%d HandPitchDeg=%.0f WristOffsetCm=%.1f,%.1f,%.1f ForearmTwist=%.2f ArmIKTestCm=%.0f", g_armIK,
+        pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm);
 }
 
 void BeginFrame() {
-    // O ator do quadro anterior, se a visibilidade mostrou o corpo nele. Colapsar antes da 1a passada
-    // nao depende da ordem visibilidade/skinning dentro de cada passada.
-    if (!g_show || !g_armsOnly || !g_ready || g_seenFrame != g_frame - 1) return;
+    // O ator do quadro anterior, se a visibilidade mostrou o corpo nele. Colapsar e resolver a IK antes
+    // da 1a passada nao depende da ordem visibilidade/skinning dentro de cada passada.
+    if (!g_show || (!g_armsOnly && !g_armIK) || !g_ready || g_seenFrame != g_frame - 1) return;
     BYTE* actor = const_cast<BYTE*>(g_actor);
     if (!actor || *kCamMode != kModeGame || !(*kCamFlags & kFirstPerson)) return;
     __try {
         if (!(*reinterpret_cast<const DWORD*>(actor + 0x148) & kMainCharacter)) return;
-        if (*reinterpret_cast<BYTE* const*>(actor + 0x520) != g_bonesArray) return;  // ator trocado
-        CollapseBones(actor);
+        // ator trocado: o vetor de ossos nao e o resolvido
+        if (g_armsOnly && *reinterpret_cast<BYTE* const*>(actor + 0x520) == g_bonesArray) CollapseBones(actor);
+        if (g_armIK) ArmsBegin(actor);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 
 void EndFrame() {
     ++g_frame;
+    ArmsEnd();
     BYTE* actor = g_collapsedActor;
     if (!actor) return;
     g_collapsedActor = nullptr;
@@ -321,6 +531,16 @@ void LogSecond() {
     if (calls || changed)
         Log("corpo: chamadas=%ld mostrado=%ld partes-escondidas=%ld flags-mudaram=%ld ossos-colapsados=%ld",
             calls, shown, hidden, changed, collapsed);
+    const LONG frames = InterlockedExchange(&g_ikFrames, 0);
+    const LONG hl = InterlockedExchange(&g_ikHands[0], 0), hr = InterlockedExchange(&g_ikHands[1], 0);
+    const LONG ol = InterlockedExchange(&g_ikOutOfReach[0], 0), orr = InterlockedExchange(&g_ikOutOfReach[1], 0);
+    const LONG redone = InterlockedExchange(&g_ikRedone, 0), failed = InterlockedExchange(&g_ikFailed, 0);
+    // alvo da mao direita no espaco do modelo (frente, cima, direita) e distancia ao ombro (alcance 0,495)
+    if (frames || failed)
+        Log("ik: quadros=%ld maos=%ld/%ld fora-do-alcance=%ld/%ld refeitos=%ld falhas=%ld; mao direita "
+            "(%.2f %.2f %.2f) a %.2f m do ombro",
+            frames, hl, hr, ol, orr, redone, failed, g_ikLastTarget[0], g_ikLastTarget[1], g_ikLastTarget[2],
+            g_ikLastReach);
 }
 
 }  // namespace body

@@ -503,6 +503,84 @@ O usuário prefere esconder o corpo e manter só os braços.
   - Julgar na tela.
 - Sem o hook do `RenderFrame` (prólogo não confere), as matrizes não voltam no fim do quadro. O jogo as refaz na atualização seguinte, e o colapso para depois do primeiro quadro: aparece o corpo inteiro sem cabeça.
 
+## IK de braço: medidas (2026-12-16)
+
+### Eixos dos ossos no `chr_sherlock.mh4` (observado, leitura do `game.pak`)
+
+Poses locais de 10 floats (quaternion, posição, escala 1):
+
+| Osso | Posição local do osso no pai |
+|---|---|
+| `l/r upperarm` (na clavícula) | (0,1549; 0; 0) |
+| `l/r forearm` | (0,2390; 0; 0) |
+| `l/r hand` | (0,2560; 0; 0) |
+| `finger2` (médio), na mão | (0,091; ±0,010; 0,012) |
+| `finger0` (polegar), na mão | (0,033; ±0,035; −0,014) |
+
+- O filho fica em **+X local** em toda a cadeia do braço.
+- `forearm` gira em torno do **Y local** do braço: q = (0; 0,503; 0; −0,864), cerca de 60°. O cotovelo é uma dobradiça em Y, e o antebraço dobra para **+Z** do braço.
+- Na mão, o polegar fica em **−Y** na esquerda e em **+Y** na direita. Pela cinemática das falanges, as pontas dos dedos médio e polegar descem para −Z: a **palma fica em −Z local** nas duas mãos.
+
+### Quarta sessão Frida: transform do ator e eixos em tempo de execução (observado)
+
+Método: o build da 5.4 instalado (`Show=1`, `ArmsOnly=1`), o jogo no monitor e o Frida anexado só para ler (`probe54d_read.js`, no scratchpad), com hook só em `0x4606D0`. Leitura a cada 1 s no modo `Game`, enquanto o usuário girava três vezes, uns 90° cada.
+
+- **`ator+0x1E8` é o transform do ator**: 3 linhas unitárias e posição em `+0x20C`.
+  - Exemplo: (0,100; 0; 0,995), (0; 1; 0), (−0,995; 0; 0,100), posição (−8,82; −2,04; 59,02).
+  - A câmera estava 1,70 m acima, em y = −0,33.
+- **Convenção de linha:** ponto do modelo `m` vai ao mundo como `pos + m.x·L0 + m.y·L1 + m.z·L2`.
+  - Modelo +X = frente: a frente horizontal da câmera bateu com a linha 0, com cosseno de 0,90 a 1,00 nas leituras sem a cabeça inclinada. Com a coluna 0, o cosseno variava de −0,99 a 1.
+  - Modelo +Z = direita: a linha 2 bateu com a direita da câmera.
+  - As linhas formam uma base direita: L0 × L1 = L2.
+- A câmera fica uns 0,11 m acima de `bip01 head` levada ao mundo pelas linhas (de 0,10 a 0,13 m com a cabeça reta), como em "Câmera".
+- Ossos do braço, `+0x154`:
+  - a linha 0 da base aponta para o filho, com cosseno 1,000 em `upperarm` e `forearm` e 0,987 em `hand` → `finger2`;
+  - as linhas são unitárias e formam base direita;
+  - a linha 1 (Y) de `upperarm` e de `forearm` é a mesma até a 3ª casa, a dobradiça do cotovelo;
+  - distâncias: `upperarm` → `forearm` 0,239 e `forearm` → `hand` 0,256, iguais às do arquivo.
+- Na mão direita em idle, a linha 2 (Z) = (0,611; 0,061; 0,789) no modelo. A palma (−Z) olha para dentro e para trás, contra a coxa, como um braço pendendo.
+- O `upperarm` não se mexe com o idle; a mão esquerda varia 1–2 mm.
+- Na leitura, a câmera trazia giro e inclinação da cabeça, embora o usuário jogasse no monitor. [hipótese] O headset estava ligado e parado sobre a mesa. Isso explica as leituras com cosseno abaixo de 0,9.
+
+### Skinning: espaço da paleta (observado, assembly de `0x45E0C0`)
+
+A paleta copia `osso+0x154` e a multiplica só pela matriz da malha (`[EBX+0xD4]`, uma por malha) e pela inversa da ligação (`+0x84`). A matriz do ator não entra. O vertex buffer fica no espaço do modelo, e o ator é aplicado no desenho. [hipótese] `[EBX+0xD4]` é o deslocamento malha → modelo, (+0,200; +0,798; 0).
+
+## Implementação: IK de braço (`armik.h` e `body.cpp`, 2026-12-16)
+
+Código no branch, compilado; **não testado no jogo**. Testes da matemática em `tools/iktest` (passam).
+
+- Chave `[Body] ArmIK=1`, só com `Show=1`. Padrão 0: com a chave desligada, nada muda.
+- **Onde:** na matriz final `+0x154`, no `body::BeginFrame`, antes da 1ª passada, o mesmo ponto do colapso. Comparado com as outras linhas da tabela "Onde a IK pode escrever":
+  - a pose local dentro de `0x4FEE80` pede hook no laço e usaria a pose do controle de antes do quadro;
+  - chamar `0x462FF0` de novo é desnecessário, porque o skinning já roda dentro de cada passada.
+- O colapso não mexe nos ossos do braço: `upperarm`, `forearm`, `hand` e `finger*` ficam fora de `g_collapse`.
+- **Guardar e devolver:** a IK guarda as 36 matrizes que escreve (2 × braço, antebraço, mão e 15 dedos) e as devolve no `body::EndFrame`, separado do colapso. A lógica do jogo vê só a animação.
+- **Visibilidade:** se a matriz da mão mudou desde a escrita (o jogo refez os ossos no meio do quadro), a IK roda de novo com o mesmo alvo. O log conta isso em `refeitos`. No 1º quadro em 1ª pessoa a IK não age.
+- **Alvo:**
+  - `head::HandPose` monta o grip no mundo do jogo: posição do jogo + yaw do jogo · `rel.p`, e orientação yaw ⊗ `rel.q`. É o mesmo instantâneo `g_head` que os olhos usam no quadro e a mesma conta de `headmath::Compose`;
+  - o alvo vai ao espaço do modelo pelas linhas de `ator+0x1E8`. Se alguma linha não for unitária, a IK não age no quadro.
+- **Mão a partir do grip:** grip do OpenXR com −Z ao longo do cabo, para o polegar, e X perpendicular à palma (na direita a palma olha para −X).
+  - Com `HandPitchDeg` = 0: dedos (X da mão) = −Y do grip, palma (−Z) = −X do grip na direita e +X na esquerda.
+  - `HandPitchDeg` (padrão 45) gira os dedos em direção a −Z do grip: [hipótese] o cabo do Touch cruza a palma na diagonal.
+  - `WristOffsetCm` (padrão −6, 0, 3): onde fica o pulso (origem de `hand`) em relação ao centro do grip, nos eixos da mão: ao longo dos dedos, para o polegar, para o dorso. [hipótese] Valores a ajustar no headset.
+- **Solução (`armik::Solve`):**
+  - o ombro (`upperarm`) fica onde a animação o pôs, e os comprimentos vêm das matrizes;
+  - alvo além do alcance (0,999 × 0,495 m) ou perto demais do ombro: o pulso para no limite, na direção do alvo, e o log conta `fora-do-alcance`;
+  - o cotovelo vai para o lado do polo, no espaço do modelo (−0,2; −1; ±0,4): para baixo, um pouco para trás e para fora;
+  - braço: X para o cotovelo, Z para onde o antebraço dobra, Y = dobradiça. Antebraço: X para o pulso, a mesma dobradiça. A mão recebe os eixos do alvo;
+  - `ForearmTwist` (padrão 0,5): fração do giro da mão em torno do antebraço que o antebraço acompanha, medido em relação ao giro que a animação já tem. [hipótese] Reduz a torção do pulso; julgar no headset.
+  - Dedos: cada descendente de `hand` (pai em `+0x1C8`) mantém a posição e os eixos relativos à mão animada (`armik::Rebase`). O idle dos dedos continua.
+- **Teste sem headset:** `ArmIKTestCm` > 0 põe grips falsos parados à frente da câmera do jogo: a essa distância, 20 cm para o lado, 35 cm abaixo, cabo para a frente. Um controle com pose tem prioridade.
+- **Log:**
+  - uma vez: `corpo: IK braco l/r: upperarm=… forearm=… hand=… dedos=15`;
+  - por segundo: `ik: quadros=… maos=E/D fora-do-alcance=E/D refeitos=… falhas=…; mao direita (frente cima direita) a … m do ombro`.
+- **Riscos [hipótese]:**
+  - Os ombros ficam presos ao ator, que segue o yaw do jogo, não o da cabeça. Girar o tronco ou a cadeira sem girar no analógico leva o alvo para longe do ombro: braço esticado ou cruzando o peito.
+  - O braço do usuário não tem o comprimento do do Sherlock (0,495 m do ombro ao pulso).
+  - O ombro fica 0,26 m abaixo da câmera e 0,18 m para o lado. Inclinar o corpo move as mãos, mas não os ombros.
+  - Sem a dobra dos dedos pelo gatilho ou grip: a mão fica no idle semiaberto. É assunto para a 5.2/5.4 seguinte.
+
 ## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
 
 No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação de andar (observado na tela na segunda sessão Frida). O que o jogo oferece (estática):

@@ -31,4 +31,8 @@ void LogSecond();
 // Transform do jogo, sem a cabeca, do ultimo quadro em 1a pessoa (direita, cima, tras, posicao; 1 u =
 // 1 m). false = fora do gameplay em 1a pessoa. So na thread do jogo.
 bool GameView(float xf[12]);
+// Grip de um controle (0 = esquerda, 1 = direita) no mundo do jogo, no quadro em desenho: o mesmo
+// instantaneo da cabeca que os olhos usam e o yaw do jogo, como em Compose. false = a vista nao segue a
+// cabeca neste quadro ou o controle nao tem pose. So na thread do jogo, entre o CamSet e o Present.
+bool HandPose(int side, headmath::Pose* world);
 }  // namespace head
