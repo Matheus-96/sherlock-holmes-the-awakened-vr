@@ -16,7 +16,7 @@ Confiança: **observado** / **[hipótese]**. O que não tem marca é decisão do
 
 - Controles Touch bastam para terminar o jogo; teclado virtual no painel para puzzles de digitação. O teclado físico continua funcionando. Entram depois do estéreo aprovado.
 - **Interação com a mão é requisito:** apontar/alcançar e apertar o grip aciona a interação normal do jogo, com o alcance do próprio jogo (um pouco folgado). Sem física de manipulação. Precisa de sonda para saber como o jogo escolhe o objeto sob o cursor.
-- Decisão de 2026-12-15 (#39): **a interação com itens e portas é pela proximidade da mão**, medida pela pose do controle VR, e não pela mira da cabeça nem por um raio apontado. [entendimento do agente, a confirmar] a proximidade escolhe o objeto e o grip aciona.
+- Decisão de 2026-12-15 (#39): **a interação com itens e portas é pela proximidade da mão**, medida pela pose do controle VR, e não pela mira da cabeça nem por um raio apontado. A proximidade só escolhe o objeto; **a interação só acontece com o grip apertado** (confirmado pelo usuário em 2026-12-16).
 - **Mão visível é requisito:** ao menos flutuante, sem braço, com poses aberta, apontando e fechada. IK de braços não é requisito.
 - Canhoto é requisito, com chave no ini.
 - Modelo das mãos e braços: o do próprio Sherlock, usado em runtime (nenhum arquivo do jogo é distribuído). Só os braços se der; senão, o corpo inteiro. Os braços CC0 de `assets/fps-arms/` (ver `FONTE.md`) ficam de reserva.
