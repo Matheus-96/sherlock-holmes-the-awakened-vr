@@ -862,6 +862,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     Log("shvr: plugin carregado (#38 estereo)");
     xr::Load(self);
     head::Load(self);
+    probe::Load(self);
     LoadVideoIni(self, &g_fpsLimit);
     Log("video: FpsLimit=%d", g_fpsLimit);
     MH_STATUS s = MH_Initialize();

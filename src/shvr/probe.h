@@ -4,6 +4,7 @@
 #include <d3d9.h>
 
 namespace probe {
+void Load(HMODULE self);                       // [Debug] do shvr.ini
 void Request();                                // F11: traca os proximos quadros
 void HookDevice(IDirect3DDevice9* dev);        // hooks de desenho e alvo de render
 void Event(const char* name, DWORD eax, DWORD ret);  // funcao do jogo chamada

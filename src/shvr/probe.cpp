@@ -15,6 +15,7 @@ const DWORD kPerFrameCamSet = 0x004F3A1F;  // retorno do CamSet do update por qu
 const int kTraceFrames = 2, kMaxBlocksPerPhase = 16, kMaxKindLinesPerSecond = 10;
 
 std::atomic<bool> g_request{false};
+bool g_pickLog = false;  // [Debug] PickLog
 int g_frames = 0;  // quadros que faltam tracar
 long g_draws = 0, g_prims = 0, g_views = 0, g_projs = 0;  // desde a ultima linha do traco
 int g_blocks = 0;  // blocos de constantes ja escritos na fase atual (desde a ultima funcao do jogo)
@@ -210,128 +211,18 @@ void WatchKind() {
 
 void Request() { g_request = true; }
 
-// ---------------------------------------------------------------- watchpoint de escrita (#39)
-// Registradores de debug da thread do jogo apontam para cena+0x39c (DR0) e cena+0x3a0 (DR1).
-// O handler vetorizado registra o EIP de quem escreve (so o primeiro de cada EIP, mais contagem).
-struct WriteHit { DWORD eip; DWORD field; volatile LONG n; DWORD lastVal; };
-WriteHit g_hits[48];
-volatile LONG g_hitCount = 0;
-DWORD g_watchBase = 0;
-
-LONG CALLBACK WatchVeh(PEXCEPTION_POINTERS ep) {
-    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
-    CONTEXT* c = ep->ContextRecord;
-    if (!(c->Dr6 & 0xF)) return EXCEPTION_CONTINUE_SEARCH;
-    DWORD field = (c->Dr6 & 1) ? 0x39C : (c->Dr6 & 2) ? 0x3A0 : 0;
-    DWORD val = 0;
-    if (g_watchBase && field) val = *reinterpret_cast<const DWORD*>(g_watchBase + field);
-    LONG cnt = g_hitCount;
-    WriteHit* h = nullptr;
-    for (LONG i = 0; i < cnt; ++i)
-        if (g_hits[i].eip == c->Eip && g_hits[i].field == field) { h = &g_hits[i]; break; }
-    if (!h && cnt < 48) {
-        h = &g_hits[cnt];
-        h->eip = c->Eip;
-        h->field = field;
-        h->n = 0;
-        g_hitCount = cnt + 1;
-    }
-    if (h) {
-        ++h->n;
-        h->lastVal = val;
-    }
-    c->Dr6 = 0;
-    return EXCEPTION_CONTINUE_EXECUTION;
+void Load(HMODULE self) {
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(self, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    char* dot = strrchr(path, '.');
+    if (!dot || dot + 5 > path + MAX_PATH) return;
+    strcpy_s(dot, path + MAX_PATH - dot, ".ini");
+    g_pickLog = GetPrivateProfileIntA("Debug", "PickLog", 0, path) != 0;
+    Log("depuracao: PickLog=%d", g_pickLog);
 }
-
-void ArmWatch(DWORD scene) {
-    static bool veh = false;
-    if (!veh) {
-        veh = true;
-        AddVectoredExceptionHandler(1, WatchVeh);
-    }
-    CONTEXT c{};
-    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-    HANDLE th = GetCurrentThread();
-    if (!GetThreadContext(th, &c)) {
-        Log("watch: GetThreadContext falhou (%lu)", GetLastError());
-        return;
-    }
-    g_watchBase = scene;
-    c.Dr0 = scene + 0x39C;
-    c.Dr1 = scene + 0x3A0;
-    c.Dr6 = 0;
-    c.Dr7 = 0x00DD0005;  // L0 L1, escrita, 4 bytes
-    BOOL ok = SetThreadContext(th, &c);
-    Log("watch: armado cena=%08lX dr0=%08lX dr1=%08lX ok=%d", scene, c.Dr0, c.Dr1, ok);
-}
-
-void LogWatch() {
-    LONG cnt = g_hitCount;
-    for (LONG i = 0; i < cnt; ++i) {
-        LONG n = InterlockedExchange(&g_hits[i].n, 0);
-        if (n) Log("escrita: eip=%08lX campo=+%03lX n=%ld valor=%08lX", g_hits[i].eip, g_hits[i].field, n, g_hits[i].lastVal);
-    }
-}
-
-// ---------------------------------------------------------------- raycast do picking (#39)
-// 0x623800 e chamada por 0x4F4440 como (origem*, direcao*, comprimento(float), 0x99). Detour naked:
-// copia os argumentos para g_ray quando o chamador esta dentro de 0x4F4440..0x4F464E e salta ao original.
-struct RayArgs { DWORD ret; float o[3]; float d[3]; float len; DWORD flags; volatile LONG n; };
-RayArgs g_ray;
-void* g_rayOrig = nullptr;
-__declspec(naked) void rayDetour() {
-    __asm {
-        push eax
-        push ecx
-        mov eax, [esp + 8]             // retorno
-        cmp eax, 0x004F4440
-        jb done
-        cmp eax, 0x004F464E
-        ja done
-        mov dword ptr [g_ray], eax
-        mov eax, [esp + 12]            // origem*
-        mov ecx, [eax]
-        mov dword ptr [g_ray + 4], ecx
-        mov ecx, [eax + 4]
-        mov dword ptr [g_ray + 8], ecx
-        mov ecx, [eax + 8]
-        mov dword ptr [g_ray + 12], ecx
-        mov eax, [esp + 16]            // direcao*
-        mov ecx, [eax]
-        mov dword ptr [g_ray + 16], ecx
-        mov ecx, [eax + 4]
-        mov dword ptr [g_ray + 20], ecx
-        mov ecx, [eax + 8]
-        mov dword ptr [g_ray + 24], ecx
-        mov eax, [esp + 20]
-        mov dword ptr [g_ray + 28], eax  // comprimento (float)
-        mov eax, [esp + 24]
-        mov dword ptr [g_ray + 32], eax  // flags
-        lock inc dword ptr [g_ray + 36]
-    done:
-        pop ecx
-        pop eax
-        jmp dword ptr [g_rayOrig]
-    }
-}
-void InstallRayHook() { Hook("raycast 623800", reinterpret_cast<void*>(0x00623800), reinterpret_cast<void*>(rayDetour), &g_rayOrig); }
-void LogRay() {
-    LONG n = InterlockedExchange(&g_ray.n, 0);
-    if (n) Log("raio: n=%ld ret=%08lX origem=(%.3f %.3f %.3f) dir=(%.3f %.3f %.3f) comp=%.3f flags=0x%lX", n, g_ray.ret,
-               g_ray.o[0], g_ray.o[1], g_ray.o[2], g_ray.d[0], g_ray.d[1], g_ray.d[2], g_ray.len, g_ray.flags);
-}
-
-void InstallCallCounters();
-void LogCallCounters();
 
 void HookDevice(IDirect3DDevice9* dev) {
-    static bool countersDone = false;
-    if (!countersDone) {
-        countersDone = true;
-        InstallCallCounters();
-        InstallRayHook();
-    }
     HookSlot(dev, 34, "Device::StretchRect", hkStretch, &oStretch);
     HookSlot(dev, 37, "Device::SetRenderTarget", hkSetRt, &oSetRt);
     HookSlot(dev, 39, "Device::SetDepthStencilSurface", hkSetDs, &oSetDs);
@@ -389,8 +280,8 @@ void Transform(D3DTRANSFORMSTATETYPE t) {
 
 
 // ---------------------------------------------------------------- picking (#39)
-// Replica de leitura do handler 0x5d1480 (getActionModel): global 0x7da260 -> cena corrente
-// -> campo +0x3a0. So le. Roda na thread do jogo, no Present, uma vez por 100 ms.
+// [Debug] PickLog=1: replica de leitura do handler 0x5d1480 (getActionModel): global 0x7da260 ->
+// cena corrente -> campo +0x3a0. So le. Roda na thread do jogo, no Present, uma vez por 100 ms.
 // A resolucao do handle usa a propria funcao do jogo (0x43c970, ponteiro em EAX, resultado em EAX).
 DWORD ResolveHandle(DWORD slot) {
     DWORD r = 0;
@@ -444,11 +335,6 @@ void PickSample() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         state = 2;
     }
-    static DWORD armed = 0;
-    if (state == 1 && scene && scene != armed) {
-        armed = scene;
-        ArmWatch(scene);
-    }
     if (scene == lastScene && a == lastA && b == lastB) return;
     lastScene = scene;
     lastA = a;
@@ -470,59 +356,8 @@ void PickSample() {
     Log("pick: estado=%lu g=%08lX cena=%08lX +39c=%08lX +3a0=%08lX texto=\"%s\"", state, g, scene, a, b, name);
 }
 
-// ---------------------------------------------------------------- contadores de chamada (#39)
-// Detour "naked": soma 1 num contador e salta para o original, sem tocar em registradores nem na pilha.
-// Serve para descobrir qual rotina que escreve o campo de picking roda por quadro.
-struct CallCounter { DWORD addr; const char* name; volatile LONG n; void* orig; DWORD firstRet; };
-CallCounter g_cc[] = {
-    {0x0048F340, "48F340", 0, nullptr, 0}, {0x0048F3E0, "48F3E0", 0, nullptr, 0},
-    {0x004ECD10, "4ECD10", 0, nullptr, 0}, {0x004ECEB0, "4ECEB0", 0, nullptr, 0},
-    {0x004F31A0, "4F31A0", 0, nullptr, 0}, {0x004F3780, "4F3780", 0, nullptr, 0},
-    {0x004F3FC0, "4F3FC0", 0, nullptr, 0}, {0x005D1480, "5D1480", 0, nullptr, 0},
-};
-#define CC_DETOUR(I) \
-    __declspec(naked) void ccDetour##I() { \
-        __asm { lock inc dword ptr [g_cc + (I) * 20 + 8] } \
-        __asm { cmp dword ptr [g_cc + (I) * 20 + 16], 0 } \
-        __asm { jne skip } \
-        __asm { push eax } \
-        __asm { mov eax, [esp + 4] } \
-        __asm { mov dword ptr [g_cc + (I) * 20 + 16], eax } \
-        __asm { pop eax } \
-        __asm { skip: } \
-        __asm { jmp dword ptr [g_cc + (I) * 20 + 12] } \
-    }
-CC_DETOUR(0) CC_DETOUR(1) CC_DETOUR(2) CC_DETOUR(3) CC_DETOUR(4) CC_DETOUR(5) CC_DETOUR(6) CC_DETOUR(7)
-void (*const g_ccDetours[])() = {ccDetour0, ccDetour1, ccDetour2, ccDetour3, ccDetour4, ccDetour5, ccDetour6, ccDetour7};
-
-void InstallCallCounters() {
-    static_assert(sizeof(CallCounter) == 20, "CC_DETOUR assume 20 bytes");
-    for (int i = 0; i < 8; ++i) {
-        char nm[32];
-        snprintf(nm, sizeof(nm), "conta %s", g_cc[i].name);
-        Hook(nm, reinterpret_cast<void*>(g_cc[i].addr), reinterpret_cast<void*>(g_ccDetours[i]), &g_cc[i].orig);
-    }
-}
-
-void LogCallCounters() {
-    char line[300];
-    int len = 0;
-    for (int i = 0; i < 8; ++i) {
-        LONG n = InterlockedExchange(&g_cc[i].n, 0);
-        if (n) len += snprintf(line + len, sizeof(line) - len, " %s=%ld(ret %08lX)", g_cc[i].name, n, g_cc[i].firstRet);
-    }
-    if (len) Log("conta:%s", line);
-}
-
 void OnPresent() {
-    PickSample();
-    static DWORD lastCc = 0;
-    if (GetTickCount() - lastCc >= 1000) {
-        lastCc = GetTickCount();
-        LogCallCounters();
-        LogWatch();
-        LogRay();
-    }
+    if (g_pickLog) PickSample();
     if (Tracing()) {
         FlushDraws();
         Log("tr: Present");
