@@ -135,5 +135,21 @@ Sessão do usuário, `shvr.log` com 1528 linhas. Passos 6 (diálogo) e 8 (puzzle
 - observado: `0x4F3780` contém o ciclo de eventos do picker (bytes `0x4F37F0`..`0x4F385F` decodificados à mão): se `cena+0x3a0` (objeto atual) difere de `cena+0x39c` (candidato do quadro), dispara o evento 8 para o antigo (picker out), grava `+0x3a0 = 0`, e se há candidato grava `+0x3a0 = candidato`, dispara o evento 7 (picker over) e zera `+0x39c`. Os eventos 7 e 8 correspondem a `onPickerOver`/`onPickerOut` [hipótese pelos nomes].
 - observado (watchpoint de escrita por hardware em `cena+0x39c`/`+0x3a0`, thread do jogo): `+0x39c` é escrito, a cada quadro em que há objeto sob a mira, por `0x43C9E8` (grava 0), `0x43CA19` (grava o id) e `0x4F4632`/`0x4F4634`; `0x4F3852` (zera, em `0x4F3780`) escreve em todo quadro. `+0x3a0` só muda nas transições (`0x4F3836` grava o id, `0x4F3826` grava 0).
 - observado: `0x43C9E0` (58 bytes, chamada só de `FUN_004F4440`) é um "atribui handle": mantém os 8 bits altos e grava em `[edi]` o campo de 24 bits com o id do objeto (`[obj+4]`). Logo `+0x39c` é um **handle de objeto** (24 bits de id, 8 de geração/flag).
-- observado (pseudocódigo lido de `FUN_004F4440`, chamada de `0x469b90`): calcula uma direção normalizada e um comprimento a partir de `FUN_004F4650`, lê uma posição em `this+0x110..0x118`, e chama **`FUN_00623800(origem*, direção*, comprimento, 0x99)`** com retorno em ponto flutuante, que é um **raycast**. Se `comprimento - distância <= 0.5`, atribui o handle com `FUN_0043C9E0`. O que `FUN_004F4650` produz (origem e direção do raio) **não foi lido**.
-- Próxima sonda (instalada): `raio:` por segundo, com origem, direção, comprimento e flags do último raycast chamado dentro de `FUN_004F4440`, para comparar com a posição e a frente da câmera (`cam:` no mesmo log).
+- observado (pseudocódigo lido de `FUN_004F4440`, chamada de `0x469b90`): calcula uma direção normalizada e um comprimento a partir de `FUN_004F4650`, lê uma posição em `this+0x110..0x118`, e chama **`FUN_00623800(origem*, direção*, comprimento, 0x99)`** com retorno em ponto flutuante, que é um **raycast**. Se `comprimento - distância <= 0.5`, atribui o handle com `FUN_0043C9E0`. `FUN_004F4650` foi lido (ver abaixo).
+
+## Como o jogo escolhe o objeto (leitura estática completa) e o plano para a mão
+
+Lido inteiro (pseudocódigo completo de `FUN_00469B90`, `FUN_004F4440`, `FUN_004F4650`, bytes de `0x43C9E0`):
+
+- **Não é um raio a partir do cursor.** O jogo testa, objeto por objeto, as **zonas de ação** de cada objeto: `FUN_00469B90` percorre um vetor de zonas (base `[edi+4]`, quantidade `[edi+0xC]`, passo `0x1AC`).
+- Por zona, com a flag `zona+0x194 & 1`: o alcance é `zona+0x198` se não for zero, senão `câmera+0x3C4`. A zona é **descartada** se `dist²(câmera+0x110, zona+0x174) > alcance² + zona+0x184`. `câmera+0x110..0x118` é a posição da câmera; `zona+0x174..0x17C` é o centro da zona. [hipótese] `zona+0x184` é o raio da zona ao quadrado.
+- Quem passa chama `FUN_004F4440(objeto, índiceDaZona)`: lança um raio da câmera até a zona (`FUN_00623800`, flags `0x99`) e aceita a zona se o raio chega a menos de 0,5 dela (sem obstáculo). Entre as aceitas, fica a mais perto do **centro da tela** (`512,384` numa tela virtual de 1024x768) ou do cursor, conforme o modo: `FUN_004F4650` projeta o ponto `zona+0x188` (tabela `mundo+0x6D0`, passo `0x1AC`) e devolve a distância² na tela.
+- O resultado é o **handle** gravado em `câmera+0x39C`: `(id do objeto & 0xFFFFFF) | (índiceDaZona << 24)` (bytes de `0x43C9E0` e `0x4F4628..0x4F4634`). Por isso o item deu `0x10D` (zona 0).
+- No modo 2D (outro ramo de `0x469B90`) o teste é pelo cursor (`FUN_004688C0`).
+
+### Plano para a interação pela proximidade da mão [hipótese de projeto]
+
+- Manter `FUN_00469B90` do jogo (enumeração das zonas e o filtro de alcance pela câmera, que não atrapalha: a mão fica a menos de 1 m da cabeça).
+- Substituir a decisão de `FUN_004F4440` (hook): em vez do raio da câmera e do centro da tela, medir a distância da **mão** (pose do controle, levada para as coordenadas do jogo como a cabeça em `head.cpp`, 1 u = 1 m) até o centro da zona `+0x174`, aceitar se estiver dentro do raio da zona mais uma folga (ini), e ficar com a mais próxima no quadro. Gravar o handle no mesmo formato em `câmera+0x39C`. O resto (eventos over/out em `0x4F3780`, `getActionModel`, clique do script) continua do jogo.
+- O grip vira `special0` (botão 0 do mouse injetado no `GetDeviceData`), que chama `quest_action_Click` sobre o objeto escolhido.
+- Precisa de teste no headset só na aprovação; a sonda `raio:` deixa de ser necessária.
