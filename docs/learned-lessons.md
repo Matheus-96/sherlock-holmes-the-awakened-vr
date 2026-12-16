@@ -140,6 +140,8 @@ Regra que economizou retrabalho: **nenhuma fase começa sem autorização; commi
 - IK próprio (2 ossos), gravando pelas funções de nó do jogo **depois** do update dos braços.
 - **Canhoto (Hand=L) é requisito**: espelhar o conjunto braços+arma por reflexão na raiz + culling invertido no desenho. Relevo/binormal das malhas refletidas fica invertido (shaders de skinning); aceito.
 - Premissas de IDs de osso se mostraram erradas duas vezes (mão de apoio "embutida" era outra arma): **confirmar no headset**.
+- **Sherlock (5.4):** a IK escreveu direto na matriz final dos ossos (espaço do modelo), antes da 1ª passada do estéreo, e a animação volta no fim do quadro. Medir com o Frida a transformação do ator e o eixo de cada osso antes de codar deixou a IK certa no primeiro teste no headset.
+- **Esconder ossos zerando a base mexe no culling.** No Sherlock, o volume de culling do corpo é transformado por uma matriz de osso. Com a pélvis colapsada, ele virou um ponto (raio 0), e os braços sumiam quando a pélvis saía da vista. Quando algo some conforme a direção do olhar, procurar o teste de frustum do objeto (sonda no método de teste, filtrando por distância ao jogador).
 - Armas de duas mãos: encaixe por proximidade com histerese (12 cm prende, 20 cm solta), mira pela linha mão-da-arma → mão-de-apoio.
 - Tiro "seguia o olhar" na espingarda: o tiro tinha caminho próprio, não só a origem; corrigir **ambos** (origem e direção).
 
