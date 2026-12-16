@@ -153,3 +153,64 @@ Lido inteiro (pseudocódigo completo de `FUN_00469B90`, `FUN_004F4440`, `FUN_004
 - Substituir a decisão de `FUN_004F4440` (hook): em vez do raio da câmera e do centro da tela, medir a distância da **mão** (pose do controle, levada para as coordenadas do jogo como a cabeça em `head.cpp`, 1 u = 1 m) até o centro da zona `+0x174`, aceitar se estiver dentro do raio da zona mais uma folga (ini), e ficar com a mais próxima no quadro. Gravar o handle no mesmo formato em `câmera+0x39C`. O resto (eventos over/out em `0x4F3780`, `getActionModel`, clique do script) continua do jogo.
 - O grip vira `special0` (botão 0 do mouse injetado no `GetDeviceData`), que chama `quest_action_Click` sobre o objeto escolhido.
 - Precisa de teste no headset só na aprovação; a sonda `raio:` deixa de ser necessária.
+
+## Implementação 5.2: controles Touch e interação pela mão (2026-12-16, NÃO testada)
+
+Decisão do usuário: a proximidade da mão escolhe o objeto; **só o grip aciona** (`01-escopo.md`).
+
+### Fatos lidos para a implementação (leitura estática, observado)
+
+- **ABI de `FUN_004F4440`**: a câmera vem em ECX (`mov edi, ecx`). Na pilha ficam `(objeto, índiceDaZona)`, e a função sai com `ret 8`, o equivalente a um `__fastcall` com EDX sem uso. Prólogo: `6A FF 68 98 59 65 00 64 A1 00 00 00 00 50 64 89`. Nenhum outro registrador entra (EAX é sobrescrito na primeira instrução).
+- `FUN_004F4440` roda **uma vez por zona candidata**, não uma vez por quadro. Antes do raycast há um teste de visibilidade, `câmera+0x3D4` (vtable `+8`), com uma esfera de 0,05 em `zona+0x188`, feito só quando `byte[0x65F114 + modo] == 0`. A zona usada é `[objeto+0x6D0] + zona*0x1AC`. Entre candidatas, o jogo troca o handle só se a nova está mais perto do centro da tela do que a gravada em `+0x39C` (ou em `+0x3A0`, se `+0x39C` está vazio).
+- `FUN_00469B90` escolhe o ramo 2D (cursor, `FUN_004688C0`) quando `byte[0x65D2DC + modo] != 0`.
+- O leitor de entrada (`FUN_004136A0`) só processa a leitura quando o `GetDeviceData` devolve exatamente `DI_OK`. **Com `DI_BUFFEROVERFLOW` a leitura inteira é ignorada.** Eixos do mouse com `|v| > 1000` viram 0.
+- Tabelas de nomes de tecla no `game.exe`, com entradas de 0x28 bytes (DIK/DIMOFS em `+4`, ponteiro do nome em `+0xC`):
+  - mouse em `0x6BC740` (8 entradas: eixos X/Y/roda; `MBTN0..4` = DIMOFS `0x0C..0x10`);
+  - teclado em `0x6BCDF8` (102 entradas, `KEY_A` = DIK `0x1E` etc.);
+  - uma terceira em `0x6BC880` (35 entradas) [hipótese: joystick].
+- Mouse X: `FUN_00413420` (vista, `x += dx * sensibilidade`) e `FUN_00426320` (cursor). Contagens por grau: **sem dado**, medidas no log `giro:`.
+- [hipótese] Geometria da zona, pela leitura de `FUN_00468670`, `FUN_00440DE0` e `FUN_004416C0`: centro em `+0x174`, raio em `+0x180`, raio² em `+0x184`, ponto de ação transformado para o mundo em `+0x188`. O log `mao-pick:` mostra os quatro valores para conferir.
+- [hipótese] `[objeto+0x6D0]` é o mesmo vetor de zonas que `FUN_00469B90` percorre em `[edi+4]`. O original usa `+0x6D0` para o ponto `+0x188`, e o mod lê dali também.
+
+### O que o mod faz
+
+- `src/shvr/controls.cpp`:
+  - **Mapa de ações**: `[keys]` do `setup.ini` (primeiro vínculo de teclado ou mouse, `JOYn` ignorado) → nome → DIK/DIMOFS pelas tabelas do próprio jogo. Linhas `controles:` no início do log.
+  - **Injeção** no `GetDeviceData` do teclado e do mouse (a vtable da sonda de entrada): eventos acrescentados ao buffer, com o mouse em fatias de até 900. O destino de cada botão é escolhido no aperto e fica travado até soltar. Uma contagem de apertos impede que um toque curto se perca. O modo (gameplay em 1ª pessoa ou menu) só troca depois de 0,15 s estável.
+  - **Andar** no analógico da mão de apoio (`forward/back/left/right`, com histerese). **Giro** no analógico da mão principal como dx de mouse, suave ou snap (`[Controls] Turn`). O yaw do jogo gira e a cabeça compõe por cima, como no #38. Fora do gameplay, o mesmo analógico move o cursor (dx/dy).
+  - **Botões** por papel em `[Buttons]`, com canhoto em `[Controls] Hand=L`. Padrão:
+    - grip principal = `special0`, gatilho principal = `special0` só nos menus;
+    - A = inventário, B = `special1`, X = `hint`, Y = documentos;
+    - Menu (toque) = `mainmenu`, clique do analógico de andar = `switchmove`.
+  - **Segurar Menu 1 s recentra** (o F10 não é alcançável no headset).
+- **Mão**: o grip do controle vem com a mesma referência de recentrar da cabeça (`xr.cpp`). No mundo do jogo, a mão fica em posição da câmera do jogo + yaw do jogo × pose relativa. É o termo de posição de `headmath::Compose`, 1 u = 1 m.
+- **Hook em `0x4F4440`** (gameplay 3D, `modo == 1` e as duas flags de 2D zeradas, câmera em 1ª pessoa, mão válida):
+  - o original não roda, então não há raio da câmera, centro da tela nem teste de visibilidade;
+  - a zona é aceita se `|mão − zona+0x174| ≤ √(zona+0x184) + ReachSlackCm`;
+  - entre as aceitas no quadro, fica a mais próxima: `(id & 0xFFFFFF) | (zona << 24)` em `câmera+0x39C`;
+  - o filtro de alcance pela câmera de `FUN_00469B90` continua (o alcance do próprio jogo);
+  - over/out, `getActionModel` e o clique do script continuam do jogo.
+- Sem mão (headset sem controle) e com `TestHandCm=0`, o original roda: a mira do jogo volta.
+- **Teste sem headset**: `[Hands] TestHandCm=40` põe uma mão falsa 40 cm à frente da câmera e 30 cm abaixo. O teclado e o mouse físicos continuam valendo.
+- Fora de escopo agora: oclusão (o raycast `FUN_00623800` tem ABI não confirmada), diálogo, digitação (`WM_CHAR`), mãos visíveis.
+
+### Roteiro de teste (uma sessão; monitor primeiro, headset na mesma instalação)
+
+Preparar no `shvr.ini` instalado: `[Hands] TestHandCm=40`. As outras chaves novas têm padrão no código.
+
+**A. No monitor, sem headset (teclado e mouse):**
+
+1. Carregar o save. Girar com o mouse devagar por uns 5 s. `F11`. *(mede contagens por grau: `giro:`)*
+2. Andar com WASD até um item. Parar com o item ~40 cm à frente e um pouco abaixo dos olhos (em cima da mesa). O cursor ou ícone de ação deve aparecer **sem mirar**. Clicar com o botão esquerdo. `F11`.
+3. Ficar de costas para o item, ao lado dele: não deve haver ação. `F11`.
+4. Ir até a porta e repetir o passo 2 com a maçaneta. `F11`.
+
+**B. No headset (aprovação), `TestHandCm=0`:**
+
+5. Andar no analógico esquerdo, girar no direito (suave). Recentrar segurando Menu. `F11`.
+6. Encostar a mão direita num item: o ícone de ação aparece. Apertar o grip: interage. Sem grip, nada acontece. `F11`.
+7. Porta: mão perto da maçaneta e grip. `F11`.
+8. A = inventário: mover o cursor com o analógico direito e clicar com o gatilho. Menu (toque) = pausa. `F11`.
+9. (opcional) `Turn=snap` ou `Hand=L` no ini e repetir 5–6.
+
+O que o log responde: `controles:` (mapa e modo), `giro:`, `mao:` e `mao-pick:` (distâncias, raio, alcance). Isso também confirma se `+0x184` é raio² e se `+0x174` ou `+0x188` é o melhor ponto.
