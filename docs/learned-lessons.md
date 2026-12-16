@@ -96,6 +96,10 @@ Regra que economizou retrabalho: **nenhuma fase começa sem autorização; commi
 
 ## 5. Lições técnicas — PC
 
+### Sondas de D3D9
+- O traço do `F11` escreve `Present` **antes** das chamadas D3D do próprio mod (entrega ao headset): elas aparecem como começo do quadro seguinte. No Sherlock, o `StretchRect` dessa entrega foi tomado como cópia do jogo e custou uma sonda e uma sessão do usuário. Conferir se a chamada some sem headset antes de atribuí-la ao jogo.
+- Exercitar a detecção de uma sonda (no menu, se der) antes de pedir uma sessão.
+
 ### Câmera e cabeça
 - O "0 updates/s" no log inicial era o **menu**, não ausência de chamada: sempre logar com o jogador em gameplay antes de concluir que um hook é inútil.
 - Identificar a câmera do jogador por: `node != 0`, FOV recalculado todo quadro, chamada 60×/s.

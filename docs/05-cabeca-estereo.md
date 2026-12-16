@@ -180,7 +180,8 @@ Análise estática (REA/Ghidra, 2026-12-15) para as perguntas que decidem o dese
 
 - A projeção por olho vai em `+0x19C`, sem mexer em `+0x3D8`: o CamSet seguinte recopia a do jogo, então nada vaza para o painel.
 - Escrever só depois do CamSet do update **não basta**: o reflexo (`0x4F4BF0`) e a restauração (CamApply `0x4F4DE0`) chamam `0x4F35B0` dentro de RenderFrame, o que roda `0x4F3440` de novo. [hipótese] Escrever na saída de `0x4F3440`, cujos únicos chamadores resolvidos são `0x4F30E0` e `0x4F35B0`; assim o reflexo também usa a projeção do olho. Na sessão no headset (`shvr-5.1-mono-headset.log`) não houve CamApply (0 por segundo, um CamSet por quadro): aquela área não tinha reflexo ativo.
-- [hipótese] Alargar o FOV é trocar o retorno de `0x4F3010` enquanto a vista segue a cabeça: projeção e frustum saem coerentes, e voltam aos 73° sozinhos. Como o vertical é o horizontal dividido por 16:9, cobrir o vertical do headset pede um horizontal bem maior que o do olho (tan V ≈ 1,15 pede ≈ 128°).
+- [hipótese] Alargar o FOV é trocar o retorno de `0x4F3010` enquanto a vista segue a cabeça: projeção e frustum saem coerentes, e voltam aos 73° sozinhos. Como o vertical é o horizontal dividido por 16:9, cobrir o vertical do headset só pelo FOV pede um horizontal bem maior que o do olho (tan V ≈ 1,15 pede ≈ 128°).
+- [hipótese] Melhor: o aspecto não é fixo. `0x4F30E0` o lê de `*0x7DA298` (`+0x14`/`+0x18`), ou usa 1,25 quando o byte `0x7D3DB4` está ligado. Trocar o aspecto dentro dessa função (não o global) durante a vista pela cabeça cobre os dois eixos e reduz o que se desenha duas vezes. Ela só refaz quando o FOV muda, o que já acontece na troca entre cabeça e painel se o FOV também mudar.
 - Projeção do jogo: D3D, vetor-linha, mão direita (`_34` = −1), near 0,1. `headmath::EyeProjection` troca só `_11`, `_22`, `_31`, `_32` pelas quatro tangentes do `XrFovf`; o `headtest` confere as quatro bordas do FOV.
 
 ### Culling
@@ -203,6 +204,6 @@ O `StretchRect` do backbuffer visto entre o `Present` e o CamSet é o de `xr.cpp
 - Uma sonda para achar quem lia a “cópia do jogo” não registrou nada; um diagnóstico mostrou o `StretchRect` antes do `Present` real, com origem no backbuffer.
 - Com o runtime ativo (`xr: estagio` no log) a cópia aparece, inclusive no menu; no teste de menu sem headset (`xrGetSystem` falhou) não houve `copia:` nem linha de estágio. A sessão da sonda que originou a dúvida tinha a entrega ativa.
 
-Não há cópia do jogo entre quadros para vazar de um olho no outro. O `StretchRect` do meio do quadro, dentro de RenderWorld, alimenta o pós-processo e é refeito em cada passada. Alvos intermediários do pós-processo que guardem imagem de um quadro para o outro não foram verificados. A sonda foi removida.
+Observado: a cópia do começo do quadro é do mod. **Não verificado:** leitura cruzada entre os olhos. Com duas passadas, vaza tudo o que o jogo amostrar antes de ser produzido naquela passada: a cópia da cena dentro de RenderWorld e os alvos do pós-processo são refeitos ali, mas RenderReflect e RenderScene rodam antes. Nenhuma sessão até aqui teve água, vidro ou espelho ativo; incluir uma área assim no roteiro do estéreo no headset. A sonda foi removida.
 
 A sessão em gameplay desta rodada (`build/logs/shvr-5.1-estereo-jogo.log`) não mostrou outra novidade: as telas 2D e a 3ª pessoa foram para o painel e voltaram para a cabeça.
