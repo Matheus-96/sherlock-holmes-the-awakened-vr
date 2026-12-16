@@ -17,7 +17,7 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 
 - [hipótese] Para o estéreo, desenhar uma vez por olho, com um CamSet por olho antes, e um só Present no fim. Chamar RenderFrame duas vezes não basta: ela chama `BeginScene` (`0x43B010`) e o `EndScene` só vem em EndAndPresent. É preciso um `EndScene` entre as passadas, ou chamar as partes internas. O flush (onde [hipótese] está a interface 2D) também rodaria duas vezes. Falta provar no jogo que a segunda passada não avança animação nem partículas.
 - `0x4F4BF0` (reflexo) guarda o transform (`+0xEC`) em `+0x8C` antes de espelhar, e CamApply o restaura: um transform nosso sobrevive ao reflexo.
-- `0x4F3440` monta a projeção em `+0x19C` a cada CamSet. Com `+0x21C` ≠ 1 ela apenas copia a matriz de `+0x3D8`. [hipótese] Serve para impor a projeção assimétrica de cada olho. Corrigido abaixo em “Antes do estéreo”: basta sobrescrever `+0x19C`.
+- `0x4F3440` monta a projeção em `+0x19C` a cada CamSet. Com `+0x21C` ≠ 1 ela apenas copia a matriz de `+0x3D8`. [hipótese] Serve para impor a projeção assimétrica de cada olho. Corrigido abaixo em “Antes do estéreo”: a escrita é em `+0x19C`, refeita depois de cada `0x4F3440`.
 - Depois do CamSet, `0x4F3780` ainda chama `0x4F3270` e `0x4F3D70` com a câmera. [hipótese] Planos de culling; se forem, precisam ser refeitos por olho. Corrigido abaixo em “Antes do estéreo”.
 
 ## Orientação do jogador — análise estática
@@ -178,7 +178,8 @@ Análise estática (REA/Ghidra, 2026-12-15) para as perguntas que decidem o dese
 | `0x4F3440` | copia `+0x3D8` para `+0x19C` (com `+0x21C` = 0) |
 | `0x4F2A60` → `0x441A60` | a cada CamSet, leva os planos do frustum para o mundo pela câmera |
 
-- A projeção por olho pode ser escrita direto em `+0x19C` depois do CamSet: o CamSet seguinte recopia de `+0x3D8`, então nada vaza para o painel. Não mexer em `+0x3D8`.
+- A projeção por olho vai em `+0x19C`, sem mexer em `+0x3D8`: o CamSet seguinte recopia a do jogo, então nada vaza para o painel.
+- Escrever só depois do CamSet do update **não basta**: o reflexo (`0x4F4BF0`) e a restauração (CamApply `0x4F4DE0`) chamam `0x4F35B0` dentro de RenderFrame, o que roda `0x4F3440` de novo. [hipótese] Escrever na saída de `0x4F3440`, cujos únicos chamadores resolvidos são `0x4F30E0` e `0x4F35B0`; assim o reflexo também usa a projeção do olho. Na sessão no headset (`shvr-5.1-mono-headset.log`) não houve CamApply (0 por segundo, um CamSet por quadro): aquela área não tinha reflexo ativo.
 - [hipótese] Alargar o FOV é trocar o retorno de `0x4F3010` enquanto a vista segue a cabeça: projeção e frustum saem coerentes, e voltam aos 73° sozinhos. Como o vertical é o horizontal dividido por 16:9, cobrir o vertical do headset pede um horizontal bem maior que o do olho (tan V ≈ 1,15 pede ≈ 128°).
 - Projeção do jogo: D3D, vetor-linha, mão direita (`_34` = −1), near 0,1. `headmath::EyeProjection` troca só `_11`, `_22`, `_31`, `_32` pelas quatro tangentes do `XrFovf`; o `headtest` confere as quatro bordas do FOV.
 
@@ -192,19 +193,20 @@ Análise estática (REA/Ghidra, 2026-12-15) para as perguntas que decidem o dese
 
 - O relógio do jogo está em `*0x7DA268` e é avançado pelo laço principal, não pelo render. `0x40A9E0` só copia tempo e delta (`+0x18`/`+0x28`, `+0xA8`/`+0xB8`, `+0x148`/`+0x158`).
 - O render lê essa cópia em RenderWorld (`0x447CC0`, que a passa ao método `+0x48` da cena), RenderFlush (`0x4D4A30`) e RenderScene (`0x4AC3B0`).
-- [hipótese] Para a segunda passada não avançar nada por delta, zerar os três deltas durante ela e restaurar depois. Assim não é preciso seguir as chamadas virtuais. Um relógio próprio em algum efeito escaparia disso; conferir no jogo.
+- [hipótese] Para a segunda passada não avançar nada por delta, zerar os três deltas durante ela. Duas alavancas: `0x40A9E0` já troca os deltas pelo argumento quando ele é ≥ 0 (um hook que passe 0 é a mais estreita), ou escrever em `*0x7DA268` e restaurar (pega também quem lê o global direto, como o trecho em `0x4ACF58`). Os leitores diretos dentro de RenderFrame ainda não foram classificados. Um relógio próprio em algum efeito escaparia das duas; conferir no jogo.
 - RenderFlush duas vezes: [hipótese] a interface 2D fica na mesma posição nos dois olhos (disparidade zero). Aceitável até a #40.
 
 ### Cópia do backbuffer (sonda)
 
-`probe.cpp` identifica o `StretchRect` do backbuffer entre o `Present` e o primeiro `BeginScene`, pede a textura dona da superfície (`GetContainer`) e conta quem a lê, sempre ligado (sem `F11`): linhas `copia:`. `lendo=1` significa `SetTexture` da textura ou `StretchRect` a partir da superfície; `depois_do_mundo` > 0 é leitura num quadro que desenhou o mundo, o caso em que um olho vazaria no outro.
+`probe.cpp` identifica o `StretchRect` do backbuffer entre o `Present` e o primeiro `BeginScene`, pede a textura dona da superfície (`GetContainer`) e conta quem a lê, sempre ligado (sem `F11`): linhas `copia:`. `lendo=1` significa `SetTexture` da textura ou `StretchRect` a partir da superfície. `em_jogo` conta leituras em quadros com o CamSet do update (os que seriam desenhados duas vezes: é onde um olho vazaria no outro); `em_tela`, as demais.
 
-Menu, sem headset — observado (`build/logs/shvr-5.1-estereo-menu.log`): hook `Device::SetTexture` `MH_OK`, 72 fps, saída 0. Nenhuma linha `copia:` no menu inicial.
+Menu, sem headset — observado (`build/logs/shvr-5.1-estereo-menu.log`): hook `Device::SetTexture` `MH_OK`, 72 fps, saída 0. A detecção da cópia **não foi exercitada**: o menu inicial não faz a cópia, e não saiu linha `copia:`.
 
 ### Roteiro da sonda (na tela, sem headset)
 
-1. Carregar um save, andar alguns segundos.
-2. Abrir o inventário, esperar ~3 s, fechar.
-3. Abrir um documento, esperar ~3 s, fechar.
-4. Menu de pausa, ~3 s, voltar.
-5. Andar mais alguns segundos e sair pelo menu.
+1. Carregar um save, andar alguns segundos e apertar `F11` em gameplay, esperando ~2 s. Isso confere a detecção: o destino do `StretchRect` no traço tem de ser o da linha `copia: destino=`. Sem essa linha, a sonda falhou (não significa que não houve cópia).
+2. Se houver água, vidro ou espelho por perto, olhar para ele ~3 s (refração é o leitor mais provável em gameplay; sem isso, `em_jogo=0` não descarta o vazamento).
+3. Abrir o inventário, esperar ~3 s, fechar.
+4. Abrir um documento, esperar ~3 s, fechar.
+5. Menu de pausa, ~3 s, voltar.
+6. Andar mais alguns segundos e sair pelo menu.

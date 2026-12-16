@@ -27,7 +27,7 @@ bool g_frameStart = false;  // entre o Present e o primeiro BeginScene
 IDirect3DSurface9* g_copySurf = nullptr;  // so para comparar ponteiros, sem referencia
 IDirect3DBaseTexture9* g_copyTex = nullptr;
 struct CopyUse {
-    long made, sampled, stretched, afterWorld;
+    long made, sampled, stretched;
     DWORD stage;
 } g_copy;
 
@@ -116,7 +116,6 @@ HRESULT STDMETHODCALLTYPE hkSetTexture(Dev d, DWORD stage, IDirect3DBaseTexture9
     if (tex && tex == g_copyTex) {
         ++g_copy.sampled;
         g_copy.stage = stage;
-        if (g_now.world) ++g_copy.afterWorld;
     }
     return oSetTexture(d, stage, tex);
 }
@@ -125,7 +124,6 @@ HRESULT STDMETHODCALLTYPE hkStretch(Dev d, IDirect3DSurface9* src, const RECT* s
                                     const RECT* dr, D3DTEXTUREFILTERTYPE f) {
     if (g_copySurf && src == g_copySurf) {
         ++g_copy.stretched;
-        if (g_now.world) ++g_copy.afterWorld;
     }
     if (g_frameStart) WatchCopy(d, src, dst);
     if (Tracing()) {
@@ -206,13 +204,15 @@ void HookSlot(IDirect3DDevice9* dev, int slot, const char* name, void* detour, T
 // Linha "copia:" quando a copia passa a ser lida ou deixa de ser, e a cada 2 s enquanto e lida.
 void ReportCopy() {
     static CopyUse sum{};
+    static long inGame = 0, inScreen = 0;  // leituras em quadros com e sem CamSet do update
     static bool lastRead = false;
     static ULONGLONG since = 0;
     static int lines = 0;
     sum.made += g_copy.made;
     sum.sampled += g_copy.sampled;
     sum.stretched += g_copy.stretched;
-    sum.afterWorld += g_copy.afterWorld;
+    // so quadro com CamSet seria desenhado duas vezes: e nele que um olho vazaria no outro
+    (g_now.cam ? inGame : inScreen) += g_copy.sampled + g_copy.stretched;
     if (g_copy.sampled) sum.stage = g_copy.stage;
     const bool read = g_copy.sampled || g_copy.stretched;
     g_copy = CopyUse{};
@@ -225,11 +225,12 @@ void ReportCopy() {
         mode = *reinterpret_cast<const int*>(0x007DA1B8);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-    Log("copia: lendo=%d modo=%d feitas=%ld SetTexture=%ld (estagio %lu) StretchRect=%ld depois_do_mundo=%ld",
-        read, mode, sum.made, sum.sampled, sum.stage, sum.stretched, sum.afterWorld);
+    Log("copia: lendo=%d modo=%d feitas=%ld SetTexture=%ld (estagio %lu) StretchRect=%ld em_jogo=%ld em_tela=%ld",
+        read, mode, sum.made, sum.sampled, sum.stage, sum.stretched, inGame, inScreen);
     lastRead = read;
     since = now;
     sum = CopyUse{};
+    inGame = inScreen = 0;
 }
 
 // Linha "tipo:" quando muda o que o quadro contem, com quantos quadros durou o tipo anterior.
@@ -337,6 +338,7 @@ void Transform(D3DTRANSFORMSTATETYPE t) {
 }
 
 void OnPresent() {
+    g_frameStart = false;  // o StretchRect da entrega ao headset, em seguida, nao e a copia do jogo
     if (Tracing()) {
         FlushDraws();
         Log("tr: Present");
