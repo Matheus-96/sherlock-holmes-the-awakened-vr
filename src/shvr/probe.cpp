@@ -266,7 +266,86 @@ void Transform(D3DTRANSFORMSTATETYPE t) {
     if (t == D3DTS_PROJECTION) ++g_projs;
 }
 
+
+// ---------------------------------------------------------------- picking (#39)
+// Replica de leitura do handler 0x5d1480 (getActionModel): global 0x7da260 -> cena corrente
+// -> campo +0x3a0. So le. Roda na thread do jogo, no Present, uma vez por 100 ms.
+// A resolucao do handle usa a propria funcao do jogo (0x43c970, ponteiro em EAX, resultado em EAX).
+DWORD ResolveHandle(DWORD slot) {
+    DWORD r = 0;
+    const DWORD fn = 0x0043C970;
+    __asm {
+        push esi
+        mov eax, slot
+        call fn
+        mov r, eax
+        xor ecx, ecx
+        xor edx, edx
+        pop esi
+    }
+    return r;
+}
+
+bool Readable(DWORD p, DWORD n) { return p > 0x10000 && !IsBadReadPtr(reinterpret_cast<void*>(p), n); }
+DWORD Rd(DWORD p) { return *reinterpret_cast<const DWORD*>(p); }
+
+void PickSample() {
+    static DWORD lastTick = 0;
+    static DWORD lastScene = ~0u, lastA = ~0u, lastB = ~0u;
+    DWORD now = GetTickCount();
+    if (now - lastTick < 100) return;
+    lastTick = now;
+    DWORD g = 0, scene = 0, a = 0, b = 0, state = 0;
+    __try {
+        g = Rd(0x7DA260);
+        if (Readable(g, 0x150) && *reinterpret_cast<const BYTE*>(g + 0x140) == 0) {
+            int idx = static_cast<int>(Rd(g + 0x1C)), cnt = static_cast<int>(Rd(g + 0x18));
+            DWORD arr = Rd(g + 0x10);
+            if (idx >= 0 && idx <= cnt - 1 && Readable(arr, (idx + 1) * 4) && Rd(arr + idx * 4) != 0) {
+                DWORD p = ResolveHandle(arr + idx * 4);
+                if (Readable(p, 4) && Rd(p) != 0) {
+                    DWORD obj = Rd(p);
+                    if (Readable(obj, 0x3C0)) {
+                        int si = static_cast<int>(Rd(obj + 0x3B0));
+                        DWORD tbl = Rd(obj + 0x3B8);
+                        if (si >= 0 && Readable(tbl, (si + 1) * 4)) {
+                            scene = Rd(tbl + si * 4);
+                            if (Readable(scene, 0x3B0)) {
+                                a = Rd(scene + 0x39C);
+                                b = Rd(scene + 0x3A0);
+                                state = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        state = 2;
+    }
+    if (scene == lastScene && a == lastA && b == lastB) return;
+    lastScene = scene;
+    lastA = a;
+    lastB = b;
+    char name[40] = "";
+    __try {
+        if (state == 1 && Readable(b, 8)) {
+            int n = 0;
+            for (; n < 39; ++n) {
+                char c = *reinterpret_cast<const char*>(b + n);
+                if (c < 32 || c > 126) break;
+                name[n] = c;
+            }
+            name[n] = 0;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        name[0] = 0;
+    }
+    Log("pick: estado=%lu g=%08lX cena=%08lX +39c=%08lX +3a0=%08lX texto=\"%s\"", state, g, scene, a, b, name);
+}
+
 void OnPresent() {
+    PickSample();
     if (Tracing()) {
         FlushDraws();
         Log("tr: Present");
