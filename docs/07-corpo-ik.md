@@ -288,9 +288,14 @@ Endereços para o `game.exe` de SHA-1 `68CD30DF543A5003809605E7108E17E3594459DA`
 
 ### Em aberto
 
-Fechados pela sessão em tempo de execução (seção seguinte): o esqueleto é animado em 1ª pessoa, o bit `0x4` das partes não esconde o corpo, e o corpo não está só fora da tela. Segue aberto:
+Fechados pelas sessões em tempo de execução (seções seguintes):
+- o esqueleto é animado em 1ª pessoa;
+- o bit `0x4` das partes não esconde o corpo;
+- o corpo não está só fora da tela;
+- **o que esconde o corpo** é uma regra de `0x4641E0` para o personagem principal com `DAT_007DA1AC` bit `0x20`.
 
-- Quem tira o Sherlock da lista de atores que `0x46A2E0` percorre (ou por que `0x4641E0` não roda para ele) no modo `Game`.
+Segue aberto:
+
 - O teste de `câmera+0x3D4` vtable `+8` só vale com o bit `0x40` (modo `2d`), então perdeu prioridade.
 - Quem escreve `esqueleto+0x8C`; sem efeito no jogador.
 
@@ -332,29 +337,64 @@ Método: `game.exe` aberto com o `shvr.asi` da 5.2 já instalado (nada foi insta
   - `0x800` é desligado em `0x4606D0` (`0x4609F4`, a atualização);
   - `0x100`/`0x200`/`0x400`/`0x800` são ligados juntos em `0x465360`, `0x4656B0`, `0x465790` e `0x4666E0`;
   - `0x4` e `0x8` são os que `0x4641E0` liga quando alguma parte tem os bits `0x1`/`0x2`.
-- [hipótese forte] `0x200`/`0x400`/`0x800` são pedidos pendentes de visibilidade, skinning e atualização, que cada etapa limpa ao rodar. Em 1ª pessoa, `0x200` e `0x400` ficam ligados e `0x4`/`0x8` desligados: **`0x4641E0` e `0x460E40` não rodam para o Sherlock**. Ele não é testado para desenho nem tem a pele refeita. As flags das partes ficam com o último valor de antes, o que explica `body` = `0xEF` sem aparecer.
+- ~~[hipótese forte] `0x4641E0` e `0x460E40` não rodam para o Sherlock em 1ª pessoa~~ **caiu** na segunda sessão (abaixo): as duas rodam. Os bits `0x200`/`0x400`/`0x800` são ligados e limpos dentro do quadro, e a leitura a cada 2 s pega estados intermediários.
 - `0x4641E0` tem dois chamadores diretos:
   - `0x465C00`, configuração única: liga `0x40700 | 0x4C` e roda uma vez;
   - `0x46A2E0`, virtual (vtable em `0x670308`): percorre uma lista de atores (`ECX+8`, contagem em `ECX+0x10`) e chama `0x4641E0` para cada um.
-- [hipótese] Em 1ª pessoa o Sherlock fica fora dessa lista, ou a lista não é percorrida para ele. A próxima sessão confere.
+
+## Segunda sessão Frida: a regra que esconde o corpo (2026-12-16)
+
+Mesmo método da primeira (Frida anexado, mod da 5.2 instalado, nada compilado). Scripts no scratchpad: leitura, depois dois testes que mudam o jogo, carregados só com aprovação do usuário e olhando a tela.
+
+### Leitura (observado)
+
+- Em 1ª pessoa, `0x4641E0` e `0x460E40` rodam para o Sherlock **duas vezes por quadro** (288 por 2 s, com 144 atualizações). Em `3d`, uma vez por quadro. `0x4641E0` devolve 1 em todas.
+- Chamadores: `0x4641E0` só de `0x46A2FC` (o laço de `0x46A2E0`); `0x460E40` só de `0x4B4836`.
+- O Sherlock está na lista de `0x46A2E0` em todas as passadas. Cerca de 151 listas distintas, com até 33 atores cada.
+- Convenção de chamada: `0x4641E0` é `stdcall(ator)` com `ret 4`; o chamador também deixa o ator em ECX. `0x460E40` tem ECX = ator, termina com `ret 8` e só faz o skinning (`0x462FF0`) com `ator+0x148` bit `0x4` ligado (lido na assembly).
+
+### A regra (observado no pseudocódigo de `0x4641E0`)
+
+```
+ator+0x148 &= ~0xC                          // apaga "visível"/"desenhado"
+...
+if ((DAT_007DA1AC & 0x40) == 0
+    && (ator+0x148 & 0x20000)               // personagem principal
+    && (DAT_007DA1AC & 0x10) == 0           // sem blender de câmera
+    && (DAT_007DA1AC & 0x20) != 0) {        // 1ª pessoa: 0x20 em Game, 0x0 em 3d
+  ator+0x148 |= 0x100;
+  if (ator+0x4C4 && controlador->vtable[+4]() == 1) {
+    ... laço nas partes (0x45D8E0) ...
+    return 1;                               // sai sem religar 0x4/0x8: o corpo não é desenhado
+  }
+}
+```
+
+- `DAT_007DA1AC` bit `0x20` = câmera de 1ª pessoa (observado: `0x20` em `Game`, `0x0` em `3d`).
+- [hipótese] O tipo 1 do controlador (`ator+0x4C4`, vtable `+4`) é o controlador `fps`.
+
+### Testes que mudam o jogo (observado na tela pelo usuário)
+
+1. **Mostrar o corpo** (`probe54b_force2.js`): só durante a chamada de `0x4641E0` para o Sherlock no modo `Game`, apagar o bit `0x20` de `DAT_007DA1AC` e devolvê-lo na saída. Resultado:
+   - o corpo aparece em 1ª pessoa e acompanha o jogador ao andar;
+   - `ator+0x148` passa a ter `0x4`/`0x8` (`…7E`), e o skinning roda;
+   - o corpo gira com o yaw do ator (analógico direito), não com o olhar livre da câmera;
+   - **não há animação de andar**: as mãos só balançam alguns centímetros (pose parada). O controlador `fps` não toca a animação de andar;
+   - o corpo parece pequeno na tela. [hipótese] É o campo de visão da tela; a câmera está 1,70 m acima dos pés, a 0,11 m acima da origem de `bip01 head`. Rever no headset.
+2. **Esconder a cabeça** (`probe54b_force3.js`): além do anterior, durante a mesma chamada, apagar o bit `0x4` da parte 1 (`chr_sherlock_head`) e devolvê-lo na saída. No segundo laço de `0x4641E0`, parte sem o bit `0x4` fica com `flags &= ~3` e não é desenhada. Resultado: **a cabeça some e o corpo continua**. Os chapéus já estavam sem o bit `0x4` (`0x8`).
+- Nenhum aviso: `DAT_007DA1AC` não mudou durante as chamadas, e o jogo não travou.
 
 ### Consequências para a 5.4
 
-- Não basta mexer em flags de parte. Para mostrar os braços, o mod precisa fazer o Sherlock passar pela visibilidade (`0x4641E0`) e pelo skinning (`0x460E40` → `0x462FF0`) no modo `Game`, ou pôr o ator de volta na lista de `0x46A2E0`. Depois, esconder cabeça, chapéus e o que mais atrapalhar.
-- A IK pode escrever nos ossos (espaço do modelo) entre `0x4FEE80` e o skinning. Os ossos já são atualizados a cada quadro.
+- **Mostrar o corpo:** um hook em `0x4641E0` que apaga o bit `0x20` de `DAT_007DA1AC` só durante a chamada para o personagem principal. Alternativa: desviar o salto da condição acima. Nada mais é preciso: a visibilidade e o skinning normais fazem o resto.
+- **Esconder a cabeça:** apagar o bit `0x4` da parte `chr_sherlock_head` só durante a mesma chamada.
+- **Pernas:** sem animação de andar em `fps`. Decisão pendente: tocar a animação de andar do modo `3d`, esconder as pernas ou fazer IK nelas.
+- **Braços:** a IK pode escrever nos ossos (espaço do modelo) entre `0x4FEE80` e o skinning de `0x460E40`. Os ossos já são atualizados a cada quadro.
+- **Em aberto:**
+  - por que a visibilidade e o skinning rodam duas vezes por quadro em 1ª pessoa ([hipótese] duas passadas de render: sombra ou reflexo);
+  - a lanterna em `fps`: a parte `fonar` ficou `0x0` nesta sessão, sem lanterna acesa.
 
-## Próxima sessão Frida (sem instalar nada)
-
-A sessão de 2026-12-16 respondeu boa parte da sonda abaixo sem compilar o `shvr.asi`: Frida anexado ao jogo, com o mod da 5.2 instalado. A próxima rodada usa o mesmo método. As chaves A–D da sonda original saem; o que sobra:
-
-1. Só leitura, em `Game` e em `3d`:
-   - hook em `0x46A2E0`: a lista (`ECX+8`, contagem `ECX+0x10`) tem o Sherlock?
-   - hooks em `0x4641E0` e `0x460E40`: quantas vezes rodam por segundo para o Sherlock, e o endereço de retorno.
-   - Se a lista não tem o Sherlock, achar quem a monta e o teste que o deixa de fora.
-2. Teste que muda o jogo, com o usuário olhando a tela: no fim de `0x46A2E0` (thread do jogo), chamar `0x4641E0(Sherlock)` se ele não passou por ali. O corpo aparece em 1ª pessoa? Precisa antes confirmar na assembly a convenção de chamada de `0x4641E0`.
-3. Lanterna (antiga chave D): com a lanterna acesa, posição da parte `fonar` e das duas mãos em `fps`.
-
-## Sonda proposta (não construída; em grande parte respondida pela sessão Frida)
+## Sonda proposta (não construída; superada pelas sessões Frida, mantida como histórico)
 
 Primeiro só log; as chaves B–D abaixo mudam o jogo e ficam desligadas até alguém apertar. **B caiu**: o corpo já tem o bit `0x4` em 1ª pessoa, sem aparecer.
 
