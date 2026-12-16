@@ -12,6 +12,7 @@
 #include <MinHook.h>
 
 #include "log.h"
+#include "probe.h"
 #include "xr.h"
 
 // ---------------------------------------------------------------- log
@@ -33,6 +34,8 @@ void Log(const char* fmt, ...) {
     fflush(g_log);
     LeaveCriticalSection(&g_logLock);
 }
+
+bool Hook(const char* name, void* target, void* detour, void** original);
 
 namespace {
 
@@ -82,6 +85,7 @@ struct GameState {
     float ratio;    // camera+0x224
     bool hasPlayer;
     float pos[3], dist, eye;  // controller +0x00, +0x0C, +0x58
+    float rot[4];             // controller +0x3C (quaternion)
 };
 
 bool ReadGameState(const BYTE* cam, GameState* g) {
@@ -105,6 +109,7 @@ bool ReadGameState(const BYTE* cam, GameState* g) {
             memcpy(g->pos, c, sizeof(g->pos));
             g->dist = c[3];
             g->eye = c[0x58 / 4];
+            memcpy(g->rot, c + 0x3C / 4, sizeof(g->rot));
             g->hasPlayer = true;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -276,9 +281,10 @@ void LogSecond(double seconds) {
                        g.source);
         if (g.hasPlayer)
             snprintf(line + len, sizeof(line) - len,
-                     " pos=(%.3f %.3f %.3f) olho=%.3f dist=%.3f cam-pos=(%.3f %.3f %.3f)", g.pos[0],
+                     " pos=(%.3f %.3f %.3f) olho=%.3f dist=%.3f cam-pos=(%.3f %.3f %.3f)"
+                     " rot=(%.4f %.4f %.4f %.4f)", g.pos[0],
                      g.pos[1], g.pos[2], g.eye, g.dist, s.xf[9] - g.pos[0], s.xf[10] - g.pos[1],
-                     s.xf[11] - g.pos[2]);
+                     s.xf[11] - g.pos[2], g.rot[0], g.rot[1], g.rot[2], g.rot[3]);
         Log("jogo:%s", line);
     }
 
@@ -309,7 +315,10 @@ DWORD WINAPI MarkThread(void*) {
     for (;;) {
         Sleep(50);
         bool now = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
-        if (now && !down) Log("MARK %d", ++n);
+        if (now && !down) {
+            Log("MARK %d", ++n);
+            probe::Request();  // traco do que esta na tela agora (#38)
+        }
         down = now;
     }
 }
@@ -355,6 +364,7 @@ void __cdecl OnCamSet(const Regs* r) {
     Count(kCamSet);
     SampleCamSet(reinterpret_cast<const void*>(r->eax), reinterpret_cast<const void*>(r->edx),
                  r->ret);
+    probe::CamSet(reinterpret_cast<const BYTE*>(r->eax), r->ret);
     if (r->ret == 0x004F3A1F) WatchCamera(reinterpret_cast<const BYTE*>(r->eax));
     SeeCamera(reinterpret_cast<const void*>(r->eax), "CamSet", reinterpret_cast<const void*>(r->ret));
 }
@@ -362,7 +372,20 @@ void __cdecl OnCamApply(const Regs* r) {
     Count(kCamApply);
     SeeCamera(reinterpret_cast<const void*>(r->eax), "CamApply", reinterpret_cast<const void*>(r->ret));
 }
-void __cdecl OnRenderScene(const Regs*) { Count(kRenderScene); }
+void __cdecl OnRenderScene(const Regs* r) {
+    Count(kRenderScene);
+    probe::Event("RenderScene", r->eax, r->ret);
+}
+// Funcoes do caminho de render (#38): so registram a chamada.
+#define EVENT_HANDLER(name) \
+    void __cdecl On##name(const Regs* r) { probe::Event(#name, r->eax, r->ret); }
+EVENT_HANDLER(RenderFrame)
+EVENT_HANDLER(RenderReflect)
+EVENT_HANDLER(RenderContexts)
+EVENT_HANDLER(RenderShadow)
+EVENT_HANDLER(RenderWorld)
+EVENT_HANDLER(RenderFlush)
+EVENT_HANDLER(EndAndPresent)
 
 // As funcoes do jogo usam convencao propria (this em EAX): o detour preserva todos os
 // registradores e segue para o trampolim.
@@ -384,6 +407,13 @@ void __cdecl OnRenderScene(const Regs*) { Count(kRenderScene); }
 GAME_DETOUR(CamSet, OnCamSet)
 GAME_DETOUR(CamApply, OnCamApply)
 GAME_DETOUR(RenderScene, OnRenderScene)
+GAME_DETOUR(RenderFrame, OnRenderFrame)
+GAME_DETOUR(RenderReflect, OnRenderReflect)
+GAME_DETOUR(RenderContexts, OnRenderContexts)
+GAME_DETOUR(RenderShadow, OnRenderShadow)
+GAME_DETOUR(RenderWorld, OnRenderWorld)
+GAME_DETOUR(RenderFlush, OnRenderFlush)
+GAME_DETOUR(EndAndPresent, OnEndAndPresent)
 
 struct GameHook {
     const char* name;
@@ -403,14 +433,28 @@ const GameHook kGameHooks[] = {
     {"RenderScene", 0x004AC3B0,
      {0x81, 0xEC, 0x94, 0x00, 0x00, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF0, 0x83, 0x7E, 0x0C, 0x00, 0x57},
      RenderSceneDetour, &RenderSceneOrig},
+    {"RenderFrame", 0x00447F80,
+     {0x53, 0x56, 0x57, 0x8B, 0x3D, 0x98, 0xA2, 0x7D, 0x00, 0x81, 0xC7, 0x10, 0x01, 0x00, 0x00, 0x83},
+     RenderFrameDetour, &RenderFrameOrig},
+    {"RenderReflect", 0x004F2DF0,
+     {0x51, 0x8B, 0x0D, 0x98, 0xA2, 0x7D, 0x00, 0x8B, 0x81, 0x04, 0x01, 0x00, 0x00, 0x8D, 0x14, 0x80},
+     RenderReflectDetour, &RenderReflectOrig},
+    {"RenderContexts", 0x00446540,
+     {0x83, 0xEC, 0x30, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x3C, 0x56, 0x8B, 0x35, 0x94, 0xA2, 0x7D, 0x00},
+     RenderContextsDetour, &RenderContextsOrig},
+    {"RenderShadow", 0x004EBC50,
+     {0x8B, 0x0D, 0x98, 0xA2, 0x7D, 0x00, 0x83, 0xEC, 0x24, 0x53, 0x8B, 0xD8, 0x8B, 0x81, 0x04, 0x01},
+     RenderShadowDetour, &RenderShadowOrig},
+    {"RenderWorld", 0x00447CC0,
+     {0xA1, 0xB8, 0xA1, 0x7D, 0x00, 0x83, 0xEC, 0x4C, 0x80, 0xB8, 0x08, 0x59, 0x66, 0x00, 0x00, 0x53},
+     RenderWorldDetour, &RenderWorldOrig},
+    {"RenderFlush", 0x00447F30,
+     {0x8B, 0x86, 0x78, 0x01, 0x00, 0x00, 0xF6, 0x00, 0x01, 0x53, 0x74, 0x0B, 0x8B, 0x40, 0x04, 0x6A},
+     RenderFlushDetour, &RenderFlushOrig},
+    {"EndAndPresent", 0x0043B0A0,
+     {0x83, 0xEC, 0x10, 0x57, 0x8B, 0xF8, 0x83, 0xBF, 0xB0, 0x04, 0x00, 0x00, 0x00, 0x74, 0x2A, 0x8B},
+     EndAndPresentDetour, &EndAndPresentOrig},
 };
-
-bool Hook(const char* name, void* target, void* detour, void** original) {
-    MH_STATUS s = MH_CreateHook(target, detour, original);
-    if (s == MH_OK) s = MH_EnableHook(target);
-    Log("hook %s em %p: %s", name, target, MH_StatusToString(s));
-    return s == MH_OK;
-}
 
 // Encerra o OpenXR enquanto as threads ainda existem (no DLL_PROCESS_DETACH ja seria tarde).
 using ExitProcessFn = void(WINAPI*)(UINT);
@@ -498,6 +542,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* d, const RECT* s, const RE
                                     const RGNDATA* r) {
     Count(kPresentDevice);
     SampleFrame();
+    probe::OnPresent();
     xr::OnPresent(d);
     HRESULT hr = oPresent(d, s, dst, w, r);
     static HRESULT last = S_OK;
@@ -523,10 +568,12 @@ HRESULT STDMETHODCALLTYPE hkSetTransform(IDirect3DDevice9* d, D3DTRANSFORMSTATET
     else if (t == D3DTS_PROJECTION) Count(kSetProj);
     else if (t == D3DTS_WORLD) Count(kSetWorld);
     if (m) SampleTransform(t, *m);
+    probe::Transform(t);
     return oSetTransform(d, t, m);
 }
 HRESULT STDMETHODCALLTYPE hkSetVsConst(IDirect3DDevice9* d, UINT reg, const float* v, UINT n) {
     Count(kSetVsConst);
+    probe::VsConstants(reg, v, n);
     return oSetVsConst(d, reg, v, n);
 }
 
@@ -564,6 +611,7 @@ void HookDevice(IDirect3DDevice9* dev) {
              reinterpret_cast<void**>(&oChainPresent));
         chain->Release();
     }
+    probe::HookDevice(dev);
 }
 
 HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus,
@@ -598,6 +646,13 @@ IDirect3D9* WINAPI hkCreateD3D9(UINT sdk) {
 
 }  // namespace
 
+bool Hook(const char* name, void* target, void* detour, void** original) {
+    MH_STATUS s = MH_CreateHook(target, detour, original);
+    if (s == MH_OK) s = MH_EnableHook(target);
+    Log("hook %s em %p: %s", name, target, MH_StatusToString(s));
+    return s == MH_OK;
+}
+
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(self);
@@ -605,7 +660,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     InitializeCriticalSection(&g_sampleLock);
     QueryPerformanceFrequency(&g_qpcFreq);
     OpenLog(self);
-    Log("shvr: plugin carregado (#21)");
+    Log("shvr: plugin carregado (#38 sonda de render)");
     xr::Load(self);
     MH_STATUS s = MH_Initialize();
     if (s != MH_OK) {
