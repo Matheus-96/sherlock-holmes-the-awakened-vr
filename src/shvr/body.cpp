@@ -47,6 +47,9 @@ const BYTE* g_actor = nullptr;
 const BYTE* g_modelObj = nullptr;
 int g_hideIdx[kMaxHide];
 int g_hideCount = 0;
+// O corpo so aparece com o primeiro nome de HideParts achado (a cabeca): a camera fica 0,11 m acima
+// do osso da cabeca, dentro da malha. Sem nomes na lista, aparece sempre.
+bool g_ready = false;
 
 volatile LONG g_calls, g_shown, g_partsHidden, g_flagsChanged;
 
@@ -71,6 +74,7 @@ void Resolve(BYTE* actor) {
     g_actor = actor;
     g_modelObj = obj;
     g_hideCount = 0;
+    g_ready = false;
     const int parts = *reinterpret_cast<const int*>(actor + 0x6C8);
     const int elems = *reinterpret_cast<const int*>(obj + 0x48);
     const char* names = *reinterpret_cast<const char* const*>(obj + 0x40);
@@ -81,14 +85,26 @@ void Resolve(BYTE* actor) {
         Log("%s contagens nao conferem, nenhuma parte escondida", line);
         return;
     }
+    bool first = g_hideNameCount == 0;
     for (int k = 0; k < g_hideNameCount; ++k) {
         int found = -1;
         for (int i = 0; i < elems && found < 0; ++i)
             if (!strncmp(names + i * kElementStride, g_hideNames[k], kNameLen)) found = i;
         if (found >= 0) g_hideIdx[g_hideCount++] = found;
+        if (k == 0) first = found >= 0;
         if (len < static_cast<int>(sizeof(line)))
             len += snprintf(line + len, sizeof(line) - len, " %s=%d", g_hideNames[k], found);
     }
+    g_ready = first;
+    if (g_ready) {
+        Log("%s", line);
+        return;
+    }
+    // sem a cabeca o corpo fica escondido; os nomes ajudam a acertar HideParts
+    Log("%s primeiro nome de HideParts nao achado: corpo continua escondido", line);
+    len = snprintf(line, sizeof(line), "corpo: elementos:");
+    for (int i = 0; i < elems && len < static_cast<int>(sizeof(line)); ++i)
+        len += snprintf(line + len, sizeof(line) - len, " %.*s", kNameLen - 1, names + i * kElementStride);
     Log("%s", line);
 }
 
@@ -102,13 +118,13 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
         if ((*reinterpret_cast<const DWORD*>(actor + 0x148) & kMainCharacter) && *kCamMode == kModeGame) {
             InterlockedIncrement(&g_calls);
             before = *kCamFlags;
-            if (before & kFirstPerson) {
+            if (before & kFirstPerson) Resolve(actor);
+            if ((before & kFirstPerson) && actor == g_actor && g_ready) {
                 *kCamFlags = before & ~kFirstPerson;
                 cleared = true;
-                Resolve(actor);
                 parts = *reinterpret_cast<BYTE**>(actor + 0x6C0);
                 const int count = *reinterpret_cast<const int*>(actor + 0x6C8);
-                for (int k = 0; parts && actor == g_actor && k < g_hideCount; ++k) {
+                for (int k = 0; parts && k < g_hideCount; ++k) {
                     if (g_hideIdx[k] >= count) continue;
                     DWORD* f = reinterpret_cast<DWORD*>(parts + g_hideIdx[k] * kPartStride + 0xC);
                     if (!(*f & kShown)) continue;  // ja escondida pelo jogo: fica como esta

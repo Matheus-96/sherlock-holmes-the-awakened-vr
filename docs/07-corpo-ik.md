@@ -391,7 +391,7 @@ if ((DAT_007DA1AC & 0x40) == 0
 - **Pernas:** sem animação de andar em `fps`. Decisão pendente: tocar a animação de andar do modo `3d`, esconder as pernas ou fazer IK nelas.
 - **Braços:** a IK pode escrever nos ossos (espaço do modelo) entre `0x4FEE80` e o skinning de `0x460E40`. Os ossos já são atualizados a cada quadro.
 - **Em aberto:**
-  - por que a visibilidade e o skinning rodam duas vezes por quadro em 1ª pessoa ([hipótese] duas passadas de render: sombra ou reflexo);
+  - por que a visibilidade e o skinning rodam duas vezes por quadro em 1ª pessoa. [hipótese forte] São as duas passadas do estéreo da 5.2: o `shvr.log` da sessão das 08:04–08:12 (a mais recente, copiado antes da terceira sessão) tem `estereo: quadros=72 passada1=… passada2=…` com o headset ligado, e o estéreo só existe na vista pela cabeça (1ª pessoa), o que bate com "duas em `Game`, uma em `3d`". A pilha da terceira sessão confere. Se for isso, a IK tem de estar nos ossos antes da primeira passada, e o skinning na CPU roda duas vezes por quadro;
   - a lanterna em `fps`: a parte `fonar` ficou `0x0` nesta sessão, sem lanterna acesa.
 
 ## Implementação: corpo em 1ª pessoa (`body.cpp`, 2026-12-16)
@@ -415,7 +415,7 @@ Código no branch; **não testado no jogo** (compilado, não instalado).
   - modelo `*(ator+0x4BC)`; recurso em `+0xC`, carregado com `+0x90` bit `0x2`; objeto `*(modelo+0xC)`;
   - elementos em `objeto+0x40`, passo `0x420`, nome em `+0`, contagem em `+0x48`. Nomes em minúsculas (`0x462480` passa o nome por `_strlwr` antes de comparar);
   - o índice do elemento é o da parte: `0x462580` indexa `ator+0x6C0 + i*0x3DC` com ele. O bit `0x4` de `parte+0xC` é o que `element_show` liga e `element_hide` limpa.
-  - Assim, outro personagem principal (o Watson, [hipótese]) mostra o corpo sem esconder nada por engano, e o log diz que o nome não foi achado.
+  - O corpo só aparece se o **primeiro** nome de `HideParts` (a cabeça) foi achado no modelo do ator. A câmera fica 0,11 m acima do osso da cabeça, dentro da malha: corpo com cabeça seria pior que sem corpo. Com outro personagem principal (o Watson, [hipótese]) ou outro nome, o jogo fica como está e o log lista os nomes dos elementos para acertar `HideParts`.
 - Log:
   - `corpo: ator … "nome" partes=N elementos=N; chr_sherlock_head=1` uma vez por ator ou modelo;
   - `corpo: chamadas=… mostrado=… partes-escondidas=… flags-mudaram=…` por segundo, com o modo `Game`.
@@ -433,11 +433,26 @@ No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação
 | Opção | Como | Custo | Risco |
 |---|---|---|---|
 | A. Deixar como está | pernas paradas, em pé, deslizando com o ator | nenhum | estranho ao olhar para baixo andando |
-| B. Esconder as pernas | anular a matriz no mundo (`+0x154`) de coxas, canelas, pés e dedos dos pés (8 ossos) depois de `0x4FEE80` e antes do primeiro `0x460E40`. Escrever a pose local depois do laço não adianta: a próxima atualização remistura `+0x104`. As coxas são filhas de `spine`, nenhum braço depende delas | baixo | vértices com peso dividido entre `pelvis` e coxa esticam; o quadril fica cortado |
-| C. Tocar a anim de andar do `3d` | pôr o animador no estado de andar enquanto o ator se move. Precisa achar o setter de `AC_MOVEMENT` e quem o chama no modo `auto`, ou trocar o controlador (o `switch_gameplay` do Lua refaz o núcleo do jogo, pesado) | médio a alto (mais RE) | a anim pode trazer root motion e brigar com o movimento do `fps`; ajustar a velocidade da anim à do ator; os braços passam a balançar com a anim (a IK sobrescreve) |
+| B. Esconder as pernas | nos 8 ossos (coxas, canelas, pés, dedos dos pés), depois de `0x4FEE80` e antes do primeiro `0x460E40`, zerar a base 3x3 da matriz `+0x154` e pôr na posição a da própria coxa do lado (`+0x178`, o quadril). A perna colapsa no quadril. Zerar a matriz inteira levaria os vértices à origem do modelo, no chão, e esticaria triângulos da pélvis até lá. Escrever a pose local depois do laço não adianta: a próxima atualização remistura `+0x104`. As coxas são filhas de `spine`, nenhum braço depende delas | baixo | vértices com peso dividido entre `pelvis` e coxa ficam deformados; o quadril fica cortado |
+| C. Tocar a anim de andar do `3d` | pôr o animador no estado de andar enquanto o ator se move. Precisa achar o setter de `AC_MOVEMENT` e quem o chama no modo `auto`, ou trocar o controlador (o `switch_gameplay` do Lua refaz o núcleo do jogo, pesado). Variante mais barata, se os dados permitirem: uma camada com `walk_2d` cujo grupo só pesa nas pernas (ver "Camadas de animação") | médio a alto (mais RE) | a anim pode trazer root motion e brigar com o movimento do `fps`; ajustar a velocidade da anim à do ator; os braços passam a balançar com a anim (a IK sobrescreve) |
 | D. IK nas pernas | ciclo de passo procedural (pés plantados, passo pelo deslocamento do ator, IK de 2 ossos coxa/canela, o mesmo código da IK de braço) | alto | parece mecânico se o ciclo for simples |
 
 Decisão do usuário. B e D dependem da ordem `0x4FEE80` → `0x460E40`, que a terceira sessão Frida confere.
+
+### Camadas de animação do esqueleto (observado na assembly de `0x4FEE80` e `0x503270`)
+
+- Para cada osso, `0x4FEE80` chama `0x503270(conjunto, osso+0x104, esqueleto+0xC, osso+0x12C, índice, osso+0x1B4, flags)` duas vezes:
+  - primeiro com o conjunto `esqueleto+0xC0`;
+  - depois com `esqueleto+0x150`, só se o ator está visível (`+0x148` bit `0x4`) ou com `forçar`.
+- Conjunto: lista de camadas em `+0x84`, contagem em `+0x8C`. O laço do início de `0x4FEE80` percorre os dois (passo `0x90`).
+- Camada:
+  - peso em `+0xC8`, ativa (byte) em `+0xCC`;
+  - tempos (double) em `+0x100` e `+0x110`;
+  - índice de grupo em `+0x128`.
+- O peso efetivo no osso é `peso * osso+0x1B4[grupo]`: cada osso tem uma tabela de pesos por grupo (5 floats até `+0x1C8`, [hipótese] pelo tamanho). **O motor já tem máscara por osso.** [hipótese] É ela que deixa as anims de item (`*_fonar`) mexerem só na mão. [hipótese] Os grupos vêm do "Game animation bones map DB" (`.amap`).
+- Flag `0x2` de `0x503270`: extrai o deslocamento da camada (root motion) para `esqueleto+0xC` e zera o da camada. Então as anims de andar podem trazer deslocamento próprio.
+- Esqueleto `+0x8C` continua sendo a contagem parcial de ossos (`0x4FF14B`); a contagem de camadas é `+0x14C`/`+0x1DC`.
+- A sonda lê os dois conjuntos (camadas ativas, peso, grupo) e a tabela `+0x1B4` de cada osso, em `fps` e em `3d`. Isso diz se existe um grupo só de pernas.
 
 ## Sonda proposta (não construída; superada pelas sessões Frida, mantida como histórico)
 
