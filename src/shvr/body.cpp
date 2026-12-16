@@ -157,7 +157,7 @@ float g_ikPitch = 45 * kDegToRad;            // [Body] HandPitchDeg
 float g_ikWrist[3] = {-0.06f, 0.0f, 0.03f};  // [Body] WristOffsetCm: dedos, polegar, dorso (m)
 float g_ikTwist = 0.5f;                      // [Body] ForearmTwist
 float g_ikTestCm = 0;                        // [Body] ArmIKTestCm: maos falsas sem headset
-float g_ikScale = 1;                         // [Body] ArmScale: tamanho do braco e da mao
+float g_ikScale = 1.15f;                     // [Body] ArmScale: tamanho do braco e da mao
 
 struct Arm {
     int upper = -1, fore = -1, hand = -1;
@@ -501,7 +501,7 @@ void LoadArmTuning() {
     g_ikTwist = static_cast<float>(atof(text));
     GetPrivateProfileStringA("Body", "ArmIKTestCm", "0", text, sizeof(text), g_iniPath);
     g_ikTestCm = static_cast<float>(atof(text));
-    GetPrivateProfileStringA("Body", "ArmScale", "1", text, sizeof(text), g_iniPath);
+    GetPrivateProfileStringA("Body", "ArmScale", "1.15", text, sizeof(text), g_iniPath);
     g_ikScale = static_cast<float>(atof(text));
     if (!(g_ikScale >= 0.5f && g_ikScale <= 2)) {
         Log("corpo: ArmScale fora de 0,5..2, usando 1");

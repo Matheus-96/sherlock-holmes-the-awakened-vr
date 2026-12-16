@@ -548,7 +548,7 @@ A paleta copia `osso+0x154` e a multiplica só pela matriz da malha (`[EBX+0xD4]
 
 ## Implementação: IK de braço (`armik.h` e `body.cpp`, 2026-12-16)
 
-Código no branch, compilado; **não testado no jogo**. Testes da matemática em `tools/iktest` (passam).
+Código no branch. Testes da matemática em `tools/iktest` (passam). **Testado e aprovado no headset em 2026-12-16** (ver "Segundo teste no headset").
 
 - Chave `[Body] ArmIK=1`, só com `Show=1`. Padrão 0: com a chave desligada, nada muda.
 - **Onde:** na matriz final `+0x154`, no `body::BeginFrame`, antes da 1ª passada, o mesmo ponto do colapso. Comparado com as outras linhas da tabela "Onde a IK pode escrever":
@@ -614,7 +614,20 @@ Script só de leitura (`probe54e_cull.js`, no scratchpad), com hook em `0x4418A0
 - Na visibilidade, depois do original, para o Sherlock em 1ª pessoa com o corpo à mostra (`+0x148` bit `0x4`): os pedaços do LOD atual das partes visíveis com `subset+0x1215` bit `0x1` ganham o bit `0x2`; a parte ganha `+0xC` bit `0x2` e o ator `+0x148` bit `0x8`. É o mesmo que o jogo faz quando o teste de frustum passa.
   - A cabeça escondida fica de fora: o original limpa o bit `0x1` dela.
   - O log por segundo do corpo ganha `pedacos-forcados`.
-- `[Body] ArmScale` (padrão 1, de 0,5 a 2), relido com o jogo aberto: multiplica os comprimentos do braço e do antebraço, as linhas das três matrizes e os dedos (eixos e distância à mão). O ombro fica no lugar, e o alcance cresce na mesma proporção.
+- `[Body] ArmScale` (padrão 1,15, de 0,5 a 2), relido com o jogo aberto: multiplica os comprimentos do braço e do antebraço, as linhas das três matrizes e os dedos (eixos e distância à mão). O ombro fica no lugar, e o alcance cresce na mesma proporção.
+
+### Segundo teste no headset (2026-12-16, 09:22, observado)
+
+Build com o desenho forçado e `ArmScale=1.15` (`ArmIK=1`, `Show=1`, `ArmsOnly=1`, `KeepClavicles=1`). **Aprovado pelo usuário: "funcionou tudo bem".** Os braços aparecem olhando para a frente, e o tamanho com 1,15 ficou bom; 1,15 virou o padrão de `ArmScale`.
+
+No `shvr.log`, observado:
+
+- por segundo, `corpo: chamadas=144 mostrado=144 … flags-mudaram=0 ossos-colapsados=1944 pedacos-forcados=144`: o corpo tem um pedaço só, forçado nas duas passadas de cada quadro;
+- 45 linhas `ik:` de 09:22:45 a 09:23:29, com `quadros=72 maos=72/72 refeitos=0 falhas=0`;
+- a mão direita ficou de 0,18 a 0,57 m do ombro. `fora-do-alcance` só apareceu nos braços esticados (0,45–0,57 m; o alcance com 1,15 é 0,57 m) e no fim, com a mão a 1,20 m [hipótese: controle largado];
+- nenhum `refeitos` nesta sessão. Na primeira houve 2 num segundo, então a refeitura na visibilidade fica.
+
+Abertura sem headset (09:17): `xrGetSystem` → `XR_ERROR_FORM_FACTOR_UNAVAILABLE` e, logo depois, `ExitProcess(1)`, antes do menu. A abertura seguinte, com o headset conectado, foi normal. [hipótese] Não tem relação com a IK, porque o mod nem tinha passado do `CreateDevice`; fica para conferir se a saída se repete sem headset.
 
 ## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
 
