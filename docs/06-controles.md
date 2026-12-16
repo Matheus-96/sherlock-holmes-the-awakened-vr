@@ -168,7 +168,7 @@ Decisão do usuário: a proximidade da mão escolhe o objeto; **só o grip acion
   - o ponto de ação `zona+0x188` dá produto escalar positivo com `câmera+0x104`. [hipótese] `+0x104` é o eixo "trás" da câmera; então o teste quer dizer "atrás da câmera", e o oposto desse produto é a profundidade;
   - a profundidade passa de `zona+0x1A4` (máximo) ou fica abaixo de `zona+0x1A0` (mínimo), quando esses campos são maiores que 0;
   - um raycast da câmera (`câmera+0x110`) até `+0x188` (`FUN_00623800`, flags `0x93`) bate em algo a mais de 0,5 antes do ponto;
-  - os 8 cantos da caixa da zona (`zona+0x84`, passo `0xC`) à frente da câmera, projetados por `FUN_004F42D0`, ficam **todos** fora de 1024x768;
+  - o retângulo que envolve os cantos projetados (`FUN_004F42D0`) não toca a tela de 1024x768. Entram os cantos da caixa da zona (8 pontos em `zona+0x84`, passo `0xC`) que estão à frente da câmera;
   - sobram menos de 3 pontos depois do recorte. Os pontos são os cantos projetados mais os 4 cantos de um quadrado de lado `zona+0x1A8` centrado na caixa projetada, e `FUN_00468B20` (não lida) descarta parte deles.
 - A zona aqui vem de `[edi+4] + zona*0x1AC` com o ponto em `+0x188`, o mesmo deslocamento que `FUN_004F4650` lê em `[obj+0x6D0]`.
   Consequência: a oclusão continua sendo do jogo, e **a mão só escolhe zonas ao menos em parte na tela da câmera** (com a cabeça aplicada, a vista da cabeça). Alcançar algo fora da vista não funciona sem outro hook. A regra foi lida no código; o efeito no headset ainda não foi testado.
@@ -178,7 +178,11 @@ Decisão do usuário: a proximidade da mão escolhe o objeto; **só o grip acion
   - teclado em `0x6BCDF8` (102 entradas, `KEY_A` = DIK `0x1E` etc.);
   - uma terceira em `0x6BC880` (35 entradas) [hipótese: joystick].
 - Mouse X: `FUN_00413420` (vista, `x += dx * sensibilidade`) e `FUN_00426320` (cursor). Contagens por grau: **sem dado**, medidas no log `giro:`.
-- [hipótese] Geometria da zona, pela leitura de `FUN_00468670`, `FUN_00440DE0` e `FUN_004416C0`: centro em `+0x174`, raio em `+0x180`, raio² em `+0x184`, ponto de ação transformado para o mundo em `+0x188`. O log `mao-pick:` mostra os quatro valores para conferir.
+- [hipótese] Geometria da zona. `FUN_00468670` monta a zona e chama o método `+0x14` (`FUN_00440150`) do volume em `zona+0x80`. Esse método preenche:
+  - a caixa: `FUN_00440DE0` com base `zona+0x84`, que grava 8 cantos em `zona+0x84` (os mesmos que `FUN_00468E90` lê, observado);
+  - a esfera: `FUN_004416C0` grava raio e raio² em `base+0x60`/`+0x64` e a matriz em `base+0x30`.
+
+  Se a base da esfera é `zona+0x120` (não conferido), o centro fica em `+0x174`, o raio em `+0x180` e o raio² em `+0x184`. Isso casa com o filtro de `FUN_00469B90`. O ponto de ação, transformado para o mundo, fica em `+0x188`. O log `mao-pick:` mostra os quatro valores para conferir.
 - [hipótese] `[objeto+0x6D0]` é o mesmo vetor de zonas que `FUN_00469B90` percorre em `[edi+4]`: os dois têm o ponto de ação em `+0x188`. O original de `0x4F4440` lê o ponto em `+0x6D0`, e o mod lê dali também.
 
 ### O que o mod faz
