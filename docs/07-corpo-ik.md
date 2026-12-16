@@ -101,6 +101,136 @@ As duas passadas do estéreo desenham o mesmo vertex buffer se o skinning aconte
 
 `0x469B90` compara a posição da câmera (`+0x110`) com o raio de itens, ou usa o mouse em `*(0x7DA290)+8`, conforme a tabela de modo `0x65D2DC`. [hipótese] É uma pista para "qual objeto está sob o cursor".
 
+## Arquivos do Sherlock no `game.pak` (leitura dos dados, 2026-12-15)
+
+Tudo nesta seção vem da leitura de `000\game.pak`. Nada do jogo foi copiado para o repositório. Os nomes dos campos são nossos.
+
+### Formato do `game.pak` (observado)
+
+- É uma sequência de 4576 blocos, cada um `[u8 1][u32 tamanho comprimido][u32 tamanho original][zlib]`. Os blocos não trazem nome. Sobram 3 bytes no fim do arquivo.
+- O diretório é o bloco nº 4574, de 186 760 bytes. Cada entrada é `[u16 n][nome][u32 offset do bloco no pak][u32 tamanho do bloco com os 9 bytes de cabeçalho]`, seguida de campos que não lemos (há um FILETIME de 2011).
+- As entradas vêm agrupadas por extensão. O marcador do grupo (`.grid`, `.ani4@levels`, `.ani4@shared`, `.mh4`, `.mx4`, `.fh4`, `.fx4`, `.effect`, `.ms4`, `.lua`, `.dlg`, `.ptxt4`, `.quest`, `.amap`…) vem **depois** das entradas do grupo.
+- Arquivos do Sherlock:
+
+| Arquivo | Bloco | Tamanho | Conteúdo |
+|---|---|---|---|
+| `chr_sherlock.mh4` | 1122 | 40 236 | hierarquia: partes, materiais, ossos, pose de ligação |
+| `chr_sherlock.mx4` | 2356 | 336 291 | malhas (vértices com pesos, índices) |
+| `chr_sherlock.fh4` / `.fx4` | 3367 / 3574 | 168 / 8 | colisão: uma cápsula (`capsule01`) |
+| `chr_sherlock.amap` | 4191 | 7 217 | mapa de animações do gameplay |
+| `sherlock.*.ani4` | 644–717 | 15–461 KB | 74 animações |
+| `fonar.mh4` / `item_torch.mh4` | 1198 / 1563 | 1 636 / 1 857 | lanterna e tocha na mão |
+
+### Partes da malha (observado)
+
+`chr_sherlock.mh4` e `.mx4` têm 12 partes, nesta ordem. Cada parte começa com o marcador `A8 0F 19 81` e o nome:
+
+| Parte | Vértices | Triângulos | Textura |
+|---|---|---|---|
+| `chr_sherlock_body` | 2138 | 3276 | `chr_sherlockbody` |
+| `chr_sherlock_head` | 744 | 1363 | `chr_sherlockhead` |
+| `top_hat`, `deerstalker_hat` | 156, 265 | 216, 442 | `chr_sherlock_hats` |
+| `trubka` (cachimbo), `chr_sherlock_saber`, `hose`, `box`, `book`, `voice_cone`, `board`, `fonar` | 20–212 | | adereços |
+
+- **Braços, mãos, tronco e pernas são uma parte só** (`chr_sherlock_body`), com um material e um vertex buffer. Não existe parte de mão. A cabeça e os chapéus são partes separadas.
+- O campo depois das contagens vale `0x0D` em todas as partes com pele e `0x03` em `book` e `fonar`, que são rígidas. [hipótese] É o formato do vértice, não uma contagem de subconjuntos.
+- [hipótese] Depois do marcador `82 A8 7B 38` vem um dword: vale 3 no corpo e na cabeça e 1 nos chapéus e adereços. Pode ser a origem das flags da parte em `parte+0xC` (bits `0x1`/`0x2`). Falta conferir no loader.
+- Isolar as mãos, portanto, não sai de desligar uma parte. As opções são escala ou matriz nula nos ossos do tronco e das pernas, ou pesos por vértice (ver "Pele" abaixo).
+
+### Esqueleto do corpo (observado)
+
+Registro de nó no `.mh4`: `[u16 n][nome][u8 ordem][u8 pai+1][u8 0][u8 flags][34 floats]`.
+
+- `ordem` é a ordem de atualização, em largura: `bip01` 0, `pelvis` 1, `spine` 2, coxas 3/4, `spine1` 5, panturrilhas 6/7, `spine2` 8, pés 9/11, `neck` 10, clavículas 12/14, dedos dos pés 13/15, braços 16/17, antebraços 18/19, mãos 20/21, dedos 22–51.
+- `pai+1` indexa a lista ordenada por nome, a mesma ordem de `esqueleto+0x40`. O pai de `bip01` é o nó extra `root`, o 53º da lista.
+- Os 34 floats:
+  - `[0..11]`: 3x3 e posição da inversa da ligação;
+  - `[12..23]`: a ligação no espaço da malha (3x3 transposta e posição);
+  - `[24..33]`: a **pose local de 10 floats**: quaternion `(x, y, z, w)`, posição e escala. É o formato que `0x4FFFD0` lê em `osso_do_arquivo+0xE4`.
+- Hierarquia do corpo: 52 ossos `bip01` e mais `root`.
+  - Coluna: `bip01` → `pelvis` → `spine` → `spine1` → `spine2` → `neck`.
+  - As coxas são filhas de `spine`, não de `pelvis` (padrão do Biped).
+  - Braço: `neck` → `clavicle` → `upperarm` → `forearm` → `hand` → `finger0..4`, cada dedo com 3 falanges (`fingerN`, `fingerN1`, `fingerN2`). Não há osso na ponta do dedo.
+  - `bip01 head` está na hierarquia da parte `chr_sherlock_head` (pai `neck`), não na do corpo.
+- **Validação:** a cinemática direta das poses locais (Hamilton, vetor coluna, sem conjugar) dá posições que diferem da ligação no espaço da malha por uma constante, (+0,200, +0,798, 0), em todos os 51 ossos abaixo de `bip01`. Isso confirma ao mesmo tempo o formato do quaternion, os índices dos pais e que o espaço da malha é o do modelo deslocado.
+- **Eixos do arquivo:** Y para cima, o personagem olha para **+X**, esquerda em −Z (`l` tem z negativo). O doc e o `headmath.h` usam −Z à frente. A rotação entre os dois fica no transform do ator; a IK não deve assumir os eixos do arquivo.
+- Pose de ligação: em pé, com os pés em y = 0 e os braços **para a frente**, não em T. As mãos ficam a 1,23 m de altura e 0,35 m à frente da coluna.
+
+Medidas, em metros (unidade do arquivo):
+
+| Medida | Valor |
+|---|---|
+| `bip01`/`pelvis` acima do chão | 0,969 |
+| `neck` | 1,535 |
+| `bip01 head` (cabeça), cinemática direta | 1,587 |
+| topo da cabeça (vértices da parte `head`) | ≈ 1,79 |
+| ombro (`upperarm`) | 1,449 de altura, ±0,184 de lado |
+| clavícula (`neck` → `upperarm`) | 0,155 |
+| **braço** (`upperarm` → `forearm`) | **0,239** |
+| **antebraço** (`forearm` → `hand`) | **0,256** |
+| mão → base do dedo médio (`finger2`) | 0,092 |
+| falanges do médio | 0,041 e 0,025 |
+| **mão → ponta dos dedos** (vértice mais distante com peso nos dedos) | **0,173** (0,169 ao longo do eixo do antebraço) |
+| coxa, canela | 0,437, 0,437 |
+
+O braço inteiro (ombro → pulso) mede 0,495 m. [hipótese] Os olhos ficam perto de 1,68 m; a sonda mede com a câmera.
+
+### Pele (observado)
+
+- Vértice no `.mx4`: 64 bytes:
+  - posição (3), normal (3), uv (2), tangente (3);
+  - 4 índices de osso (`u8`) e 4 pesos (`float`).
+- Índice de osso = `ordem − 1`, ou seja, a lista em ordem de atualização sem `bip01`. São 51 ossos com peso no total, dedos inclusos.
+- Vértices com peso principal na mão ou nos dedos: 362 no lado esquerdo e 380 no direito, de 2138.
+- O tronco usa `pelvis`/`spine`/`spine1`/`spine2`/`neck`, que são ancestrais das clavículas. Por isso escala zero na pose local de `spine2` leva os braços junto.
+- Para esconder o tronco sem perder os braços: anular só a **matriz final** desses ossos, depois de `0x4FEE80` e antes da paleta (`0x45E0C0`). As coxas podem levar escala zero na pose local, porque nenhum braço depende delas. [hipótese] Não testado.
+
+### Cabeça e luz do jogador (observado)
+
+- A parte `chr_sherlock_head` tem os ossos da coluna, `bip01 head` e ossos de rosto (`cheekl`, `eyelblink`, `lipsu`…, e `jaw` nas animações).
+- O primeiro objeto do `chr_sherlock.mh4` é uma luz, `shadow_omni_light`, presa a `bip01 head`, com cor (0,765, 0,765, 0,765).
+- [hipótese] É uma luz pontual que segue o osso da cabeça. Em VR ela vai com a cabeça do corpo, não com a do headset.
+
+### Animações (observado)
+
+- O `chr_sherlock.amap` lista o conjunto do gameplay: `stay_2d`, `turn_l_2d`, `turn_r_2d`, `blending_2d`, `run_2d`, `walk_2d`, `take_floor_2d`, `take_table_2d`, `take_up_2d`, `open_door_2d`, `knock` e `face`.
+- Depois vem a mesma lista com o nome terminado em `_`. [hipótese] O sufixo do item segurado (`fonar`, `item_torch`) é acrescentado ali.
+- Não há conjunto próprio de 1ª pessoa. O sufixo `_2d` não diz se é 1ª ou 3ª pessoa.
+- Formato `.ani4`:
+  - cabeçalho `[u32 quadros][u32 0][u32 trilhas][u32 0]`;
+  - por trilha, 10 canais `(u32 primeira chave, u32 última chave, u32 modo)` antes do nome, na ordem posição (3), quaternion (4), escala (3); depois `[u16 n][nome][s16 pai]`;
+  - a última trilha é `root`, seguida da contagem e do vetor de floats.
+- As trilhas são os 53 ossos (com `bip01 head`), `jaw` e `root`. A pose do quadro é a mesma pose local de 10 floats do `.mh4`, sem conversão.
+
+#### Poses de mão para a 5.2
+
+Medida usada: soma dos ângulos das duas falanges distais de cada dedo, em graus (polegar, indicador, médio, anelar, mínimo).
+
+| Pose | Animação, lado, quadro | Dobra |
+|---|---|---|
+| aberta | `throw` R q42; `look_floor` L q380; `speak_moriarty` L q63 | [0, 0, 0, 0, 0] |
+| apontando | `sherlock01_cutscene27` R q314 | [19, 20, 204, 206, 215] |
+| apontando | `sherlock01_cutscene06` L q14 | [25, 23, 212, 216, 199] |
+| punho | `look_floor` R q343 | [61, 206, 213, 203, 191] |
+| punho | `take_up_2d_fonar` L q42 | [28, 200, 193, 197, 189] |
+| repouso no gameplay | `stay_2d` q0 | [26, 102, 98, 93, 120] |
+| pegada da lanterna | `stay_2d_fonar` R (constante) | [26, 177, 171, 175, 167] |
+
+As poses existem nos dados do jogo, inclusive "apontando". [hipótese] A 5.2 pode copiar as 15 poses locais de dedo de cada mão desses quadros para uma tabela no mod e escrevê-las nos ossos `finger*`. Os eixos locais são os do esqueleto do jogo, sem conversão. Os scripts de leitura ficaram fora do repositório.
+
+### Lanterna (observado)
+
+- **No gameplay ela vai na mão direita.** As variantes `*_2d_fonar` e `*_2d_item_torch` só mudam a mão direita, que fica fechada na pegada.
+- `fonar.mh4` (o modelo segurado) e `item_torch.mh4` têm um esqueleto próprio de dois ossos:
+  - `bip01 r hand` como raiz;
+  - `bip01 u misc3` como filho, a 0,0996 m da mão.
+- [hipótese] O item se liga ao personagem pelo **nome** do osso (`bip01 r hand`). Isso combina com a mensagem `Can't link [%s] to [%s] bone`.
+- Luz:
+  - `fonar` só tem o efeito `bg_glow_fonar` (`chr.glow`) em `misc3`, sem luz própria no `.mh4`;
+  - `item_torch` tem uma luz `shadow_omni_torch` em `misc3`, com cor (0,941, 0,808, 0,667), e o fogo `ostrov.fire_medium_objspace`;
+  - [hipótese] A luz da lanterna é criada por código ou script, ou é a `shadow_omni_light` do jogador.
+- A parte `fonar` dentro do `chr_sherlock.mh4` é outra lanterna. Ela está presa a `bip01 u misc2`, filho da mão **esquerda** a 0,187 m. [hipótese] É usada em cena (`boat_light`?).
+
 ## Sonda proposta (não construída)
 
 Só log. O jogo não muda.
