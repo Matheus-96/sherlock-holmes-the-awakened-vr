@@ -11,7 +11,9 @@
 #include <cstring>
 #include <MinHook.h>
 
+#include "controls.h"
 #include "head.h"
+#include "inputprobe.h"
 #include "log.h"
 #include "probe.h"
 #include "xr.h"
@@ -343,6 +345,7 @@ DWORD WINAPI SummaryThread(void*) {
         QueryPerformanceCounter(&now);
         LogSecond(MsBetween(last, now) / 1000);
         head::LogSecond();
+        inputprobe::LogSecond();
         last = now;
     }
 }
@@ -547,6 +550,15 @@ __declspec(naked) void ProjectionDetour() {
     }
 }
 
+// 0x4F4440 (#39): camera em ECX, objeto e zona na pilha, ret 8 = __fastcall com EDX sem uso. A mao
+// decide no lugar do raio da camera e do centro da tela; senao, o original.
+using PickFn = void(__fastcall*)(BYTE* cam, void* edx, BYTE* obj, int zone);
+PickFn PickOrig = nullptr;
+void __fastcall PickDetour(BYTE* cam, void* edx, BYTE* obj, int zone) {
+    if (controls::PickZone(cam, obj, zone)) return;
+    PickOrig(cam, edx, obj, zone);
+}
+
 struct GameHook {
     const char* name;
     DWORD address;
@@ -595,6 +607,9 @@ const GameHook kGameHooks[] = {
     {"RenderFlush", 0x00447F30,
      {0x8B, 0x86, 0x78, 0x01, 0x00, 0x00, 0xF6, 0x00, 0x01, 0x53, 0x74, 0x0B, 0x8B, 0x40, 0x04, 0x6A},
      RenderFlushDetour, &RenderFlushOrig},
+    {"PickZone", 0x004F4440,
+     {0x6A, 0xFF, 0x68, 0x98, 0x59, 0x65, 0x00, 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x50, 0x64, 0x89},
+     reinterpret_cast<void*>(PickDetour), reinterpret_cast<void**>(&PickOrig)},
     {"EndAndPresent", 0x0043B0A0,
      {0x83, 0xEC, 0x10, 0x57, 0x8B, 0xF8, 0x83, 0xBF, 0xB0, 0x04, 0x00, 0x00, 0x00, 0x74, 0x2A, 0x8B},
      EndAndPresentDetour, &EndAndPresentOrig},
@@ -641,6 +656,7 @@ void HookGame() {
         Log("SHA-1 diferente do esperado: nenhum hook por endereco");
         return;
     }
+    controls::Init();  // le as tabelas de teclas do proprio game.exe
     for (const GameHook& h : kGameHooks) {
         void* target = reinterpret_cast<void*>(h.address);
         if (memcmp(target, h.prologue, sizeof(h.prologue)) != 0) {
@@ -723,6 +739,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* d, const RECT* s, const RE
     Count(kPresentDevice);
     SampleFrame();
     probe::OnPresent();
+    controls::OnPresent();
     xr::OnPresent(d, head::EndFrame());
     HRESULT hr = oPresent(d, s, dst, w, r);
     LimitFps();  // depois do Present: o proximo quadro (e a pose dele) comeca o mais tarde possivel
@@ -860,6 +877,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     Log("shvr: plugin carregado (#38 estereo)");
     xr::Load(self);
     head::Load(self);
+    probe::Load(self);
+    controls::Load(self);
     LoadVideoIni(self, &g_fpsLimit);
     Log("video: FpsLimit=%d", g_fpsLimit);
     MH_STATUS s = MH_Initialize();
@@ -868,6 +887,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
         return TRUE;
     }
     HookGame();
+    inputprobe::Install(self);
     if (void* exitProcess = reinterpret_cast<void*>(
             GetProcAddress(GetModuleHandleA("kernel32.dll"), "ExitProcess")))
         Hook("ExitProcess", exitProcess, hkExitProcess, reinterpret_cast<void**>(&oExitProcess));

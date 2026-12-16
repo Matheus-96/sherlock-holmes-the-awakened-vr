@@ -61,6 +61,18 @@ ULONGLONG g_headAt = 0;  // 0 = sem pose valida
 std::atomic<bool> g_headBroken{false};  // o runtime recusou a projecao: a camera tambem para de seguir
 std::atomic<bool> g_headWanted{false};  // o jogo ja pediu a cabeca: hora de fixar a referencia
 
+// controles Touch (#39): acoes criadas na init, lidas pela thread XR, publicadas sob g_poseLock
+XrActionSet g_actionSet = XR_NULL_HANDLE;
+XrAction g_aPose = XR_NULL_HANDLE, g_aGrip = XR_NULL_HANDLE, g_aTrigger = XR_NULL_HANDLE,
+         g_aStick = XR_NULL_HANDLE, g_aStickClick = XR_NULL_HANDLE, g_aX = XR_NULL_HANDLE,
+         g_aY = XR_NULL_HANDLE, g_aA = XR_NULL_HANDLE, g_aB = XR_NULL_HANDLE, g_aMenu = XR_NULL_HANDLE;
+XrPath g_hands[2] = {};
+XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+bool g_actionsOk = false;
+Controls g_controls;        // g_poseLock
+ULONGLONG g_controlsAt = 0;  // g_poseLock; 0 = sem leitura
+std::atomic<bool> g_recenterAsked{false};  // segurar Menu recentra (o F10 nao e alcancavel no headset)
+
 // tempos por etapa, em ms
 enum Stage { kStretch, kUnwrap, kLock, kAcquire, kWaitImage, kFence, kSubmit, kRelease, kReturn, kTotal, kStages };
 const char* const kStageNames[kStages] = {"stretch", "unwrap", "lock",    "acquire", "waitimg",
@@ -329,6 +341,169 @@ void CopyPublished() {
     LeaveCriticalSection(&g_lock);
 }
 
+// ---------------------------------------------------------------- controles Touch (#39)
+XrPath P(const char* s) {
+    XrPath p = XR_NULL_PATH;
+    xrStringToPath(g_inst, s, &p);
+    return p;
+}
+
+bool MakeAction(const char* name, XrActionType type, bool bothHands, XrAction* out) {
+    XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
+    strcpy_s(ci.actionName, name);
+    strcpy_s(ci.localizedActionName, name);
+    ci.actionType = type;
+    if (bothHands) {
+        ci.countSubactionPaths = 2;
+        ci.subactionPaths = g_hands;
+    }
+    return Ok(xrCreateAction(g_actionSet, &ci, out), name);
+}
+
+// Acoes e sugestao de bindings para o Touch; os espacos do grip. Falha = segue sem controles.
+bool InitActions() {
+    XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
+    strcpy_s(si.actionSetName, "gameplay");
+    strcpy_s(si.localizedActionSetName, "Gameplay");
+    if (!Ok(xrCreateActionSet(g_inst, &si, &g_actionSet), "xrCreateActionSet")) return false;
+    g_hands[0] = P("/user/hand/left");
+    g_hands[1] = P("/user/hand/right");
+    if (!MakeAction("hand_pose", XR_ACTION_TYPE_POSE_INPUT, true, &g_aPose) ||
+        !MakeAction("grip", XR_ACTION_TYPE_FLOAT_INPUT, true, &g_aGrip) ||
+        !MakeAction("trigger", XR_ACTION_TYPE_FLOAT_INPUT, true, &g_aTrigger) ||
+        !MakeAction("stick", XR_ACTION_TYPE_VECTOR2F_INPUT, true, &g_aStick) ||
+        !MakeAction("stick_click", XR_ACTION_TYPE_BOOLEAN_INPUT, true, &g_aStickClick) ||
+        !MakeAction("button_x", XR_ACTION_TYPE_BOOLEAN_INPUT, false, &g_aX) ||
+        !MakeAction("button_y", XR_ACTION_TYPE_BOOLEAN_INPUT, false, &g_aY) ||
+        !MakeAction("button_a", XR_ACTION_TYPE_BOOLEAN_INPUT, false, &g_aA) ||
+        !MakeAction("button_b", XR_ACTION_TYPE_BOOLEAN_INPUT, false, &g_aB) ||
+        !MakeAction("button_menu", XR_ACTION_TYPE_BOOLEAN_INPUT, false, &g_aMenu))
+        return false;
+    const struct { XrAction a; const char* path; } b[] = {
+        {g_aPose, "/user/hand/left/input/grip/pose"},      {g_aPose, "/user/hand/right/input/grip/pose"},
+        {g_aGrip, "/user/hand/left/input/squeeze/value"},  {g_aGrip, "/user/hand/right/input/squeeze/value"},
+        {g_aTrigger, "/user/hand/left/input/trigger/value"}, {g_aTrigger, "/user/hand/right/input/trigger/value"},
+        {g_aStick, "/user/hand/left/input/thumbstick"},    {g_aStick, "/user/hand/right/input/thumbstick"},
+        {g_aStickClick, "/user/hand/left/input/thumbstick/click"},
+        {g_aStickClick, "/user/hand/right/input/thumbstick/click"},
+        {g_aX, "/user/hand/left/input/x/click"},           {g_aY, "/user/hand/left/input/y/click"},
+        {g_aA, "/user/hand/right/input/a/click"},          {g_aB, "/user/hand/right/input/b/click"},
+        {g_aMenu, "/user/hand/left/input/menu/click"},
+    };
+    XrActionSuggestedBinding sb[sizeof(b) / sizeof(b[0])];
+    for (size_t i = 0; i < sizeof(b) / sizeof(b[0]); ++i) sb[i] = {b[i].a, P(b[i].path)};
+    XrInteractionProfileSuggestedBinding ps{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    ps.interactionProfile = P("/interaction_profiles/oculus/touch_controller");
+    ps.countSuggestedBindings = static_cast<uint32_t>(sizeof(sb) / sizeof(sb[0]));
+    ps.suggestedBindings = sb;
+    if (!Ok(xrSuggestInteractionProfileBindings(g_inst, &ps), "bindings do Touch")) return false;
+    for (int h = 0; h < 2; ++h) {
+        XrActionSpaceCreateInfo ai{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        ai.action = g_aPose;
+        ai.subactionPath = g_hands[h];
+        ai.poseInActionSpace.orientation.w = 1;
+        if (!Ok(xrCreateActionSpace(g_sess, &ai, &g_handSpace[h]), "espaco da mao")) return false;
+    }
+    XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+    at.countActionSets = 1;
+    at.actionSets = &g_actionSet;
+    if (!Ok(xrAttachSessionActionSets(g_sess, &at), "xrAttachSessionActionSets")) return false;
+    Log("xr: controles Touch prontos (acoes e bindings do oculus/touch_controller)");
+    return true;
+}
+
+float ReadFloat(XrAction a, XrPath sub) {
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = a;
+    gi.subactionPath = sub;
+    XrActionStateFloat st{XR_TYPE_ACTION_STATE_FLOAT};
+    return XR_SUCCEEDED(xrGetActionStateFloat(g_sess, &gi, &st)) && st.isActive ? st.currentState : 0;
+}
+
+bool ReadBool(XrAction a, XrPath sub) {
+    XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+    gi.action = a;
+    gi.subactionPath = sub;
+    XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+    return XR_SUCCEEDED(xrGetActionStateBoolean(g_sess, &gi, &st)) && st.isActive && st.currentState;
+}
+
+// Le os controles e as maos no tempo previsto; as maos vao com a mesma referencia da cabeca.
+void PublishControls(XrTime t, float refYaw, const float* refPos, bool haveRef) {
+    if (!g_actionsOk) return;
+    XrActiveActionSet active{g_actionSet, XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    const XrResult r = xrSyncActions(g_sess, &sync);  // XR_SESSION_NOT_FOCUSED e sucesso: tudo inativo
+    if (XR_FAILED(r)) return;
+    float an[2][2] = {};
+    bool b[kButtons] = {};
+    Hand hands[2];
+    for (int h = 0; h < 2; ++h) {
+        an[h][0] = ReadFloat(g_aGrip, g_hands[h]);
+        an[h][1] = ReadFloat(g_aTrigger, g_hands[h]);
+        XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+        gi.action = g_aStick;
+        gi.subactionPath = g_hands[h];
+        XrActionStateVector2f st{XR_TYPE_ACTION_STATE_VECTOR2F};
+        if (XR_SUCCEEDED(xrGetActionStateVector2f(g_sess, &gi, &st)) && st.isActive) {
+            g_controls.stick[h][0] = st.currentState.x;
+            g_controls.stick[h][1] = st.currentState.y;
+        } else {
+            g_controls.stick[h][0] = g_controls.stick[h][1] = 0;
+        }
+        b[h ? kStickR : kStickL] = ReadBool(g_aStickClick, g_hands[h]);
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        const XrSpaceLocationFlags need =
+            XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (haveRef && XR_SUCCEEDED(xrLocateSpace(g_handSpace[h], g_local, t, &loc)) &&
+            (loc.locationFlags & need) == need) {
+            const XrQuaternionf& q = loc.pose.orientation;
+            const XrVector3f& p = loc.pose.position;
+            const headmath::Pose local{{q.x, q.y, q.z, q.w}, {p.x, p.y, p.z}};
+            hands[h].rel = headmath::Relative(local, refYaw, refPos);
+            hands[h].valid = true;
+        }
+    }
+    b[kX] = ReadBool(g_aX, XR_NULL_PATH);
+    b[kY] = ReadBool(g_aY, XR_NULL_PATH);
+    b[kA] = ReadBool(g_aA, XR_NULL_PATH);
+    b[kB] = ReadBool(g_aB, XR_NULL_PATH);
+    b[kMenu] = ReadBool(g_aMenu, XR_NULL_PATH);
+    // gatilho e grip: aperta acima de 0,6 e solta abaixo de 0,4
+    const Button analog[2][2] = {{kGripL, kTriggerL}, {kGripR, kTriggerR}};
+    for (int h = 0; h < 2; ++h)
+        for (int k = 0; k < 2; ++k) {
+            const bool was = g_controls.down[analog[h][k]];
+            b[analog[h][k]] = was ? an[h][k] > 0.4f : an[h][k] > 0.6f;
+        }
+    // segurar Menu 1 s recentra
+    static ULONGLONG menuSince = 0;
+    static bool menuRecentered = false;
+    if (b[kMenu]) {
+        if (!menuSince) menuSince = GetTickCount64(), menuRecentered = false;
+        if (!menuRecentered && GetTickCount64() - menuSince >= 1000) {
+            menuRecentered = true;
+            g_recenterAsked = true;
+        }
+    } else {
+        menuSince = 0;
+    }
+    EnterCriticalSection(&g_poseLock);
+    for (int i = 0; i < kButtons; ++i) {
+        if (b[i] && !g_controls.down[i]) ++g_controls.presses[i];
+        g_controls.down[i] = b[i];
+    }
+    for (int h = 0; h < 2; ++h) {
+        g_controls.grip[h] = an[h][0];
+        g_controls.trigger[h] = an[h][1];
+        g_head.hand[h] = hands[h];
+    }
+    g_controlsAt = GetTickCount64();
+    LeaveCriticalSection(&g_poseLock);
+}
+
 // ---------------------------------------------------------------- thread OpenXR
 void SetupRefreshRate() {
     if (!g_getRate) return;
@@ -469,6 +644,7 @@ void PublishHead(XrTime t, float* refYaw, float* refPos, bool* haveRef) {
         }
     }
     EnterCriticalSection(&g_poseLock);
+    for (int i = 0; i < 2; ++i) h.hand[i] = g_head.hand[i];  // as maos sao de PublishControls
     g_head = h;
     g_headAt = ok && *haveRef ? GetTickCount64() : 0;
     LeaveCriticalSection(&g_poseLock);
@@ -516,8 +692,12 @@ DWORD WINAPI XrThread(void*) {
         if (last) sumMs += (fs.predictedDisplayTime - last) * 1e-6;
         last = fs.predictedDisplayTime;
 
-        if (Pressed(g_recenterKey, &recenterDown)) placed = haveRef = false;
+        if (Pressed(g_recenterKey, &recenterDown) || g_recenterAsked.exchange(false)) {
+            placed = haveRef = false;
+            Log("xr: recentrar");
+        }
         PublishHead(fs.predictedDisplayTime + fs.predictedDisplayPeriod, &refYaw, refPos, &haveRef);
+        PublishControls(fs.predictedDisplayTime + fs.predictedDisplayPeriod, refYaw, refPos, haveRef);
         if (Pressed(g_curveKey, &curveDown)) {
             g_curved = !g_curved;
             Log("xr: painel %s", g_curved && g_cylExt ? "curvo" : "plano");
@@ -681,6 +861,8 @@ bool InitOpenXr() {
     if (!Ok(xrCreateReferenceSpace(g_sess, &rs, &g_local), "space LOCAL")) return false;
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     if (!Ok(xrCreateReferenceSpace(g_sess, &rs, &g_view), "space VIEW")) return false;
+    g_actionsOk = InitActions();
+    if (!g_actionsOk) Log("xr: sem controles Touch; segue so com a cabeca");
     g_thread = CreateThread(nullptr, 0, XrThread, nullptr, 0, nullptr);
     return g_thread != nullptr;
 }
@@ -922,6 +1104,14 @@ bool GetHead(Head* out) {
     const ULONGLONG at = g_headAt;
     LeaveCriticalSection(&g_poseLock);
     return !g_headBroken && at && GetTickCount64() - at < 500;  // thread XR parada = sem cabeca
+}
+
+bool GetControls(Controls* out) {
+    EnterCriticalSection(&g_poseLock);
+    *out = g_controls;
+    const ULONGLONG at = g_controlsAt;
+    LeaveCriticalSection(&g_poseLock);
+    return at && GetTickCount64() - at < 500;
 }
 
 bool Active(IDirect3DDevice9* dev) {

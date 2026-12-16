@@ -10,10 +10,23 @@ struct Eye {
     headmath::Pose local, rel;
     float tan[4] = {};  // tangentes do FOV: esquerda, direita, cima, baixo (sinais do XrFovf)
 };
+struct Hand {
+    headmath::Pose rel;  // grip do controle, relativo ao recentrar (como a cabeca)
+    bool valid = false;
+};
 struct Head {
     headmath::Pose local, rel;
     Eye eye[2];
     bool eyes = false;  // o runtime devolveu os dois olhos
+    Hand hand[2];       // 0 = esquerda, 1 = direita
+};
+// Botoes dos controles Touch (#39), pelo lado fisico. Gatilho e grip ja com histerese.
+enum Button { kGripL, kGripR, kTriggerL, kTriggerR, kX, kY, kA, kB, kMenu, kStickL, kStickR, kButtons };
+struct Controls {
+    bool down[kButtons] = {};
+    unsigned presses[kButtons] = {};  // contador de apertos: toque curto entre duas leituras nao se perde
+    float stick[2][2] = {};           // [mao][x,y], -1..1
+    float grip[2] = {}, trigger[2] = {};
 };
 // O que a imagem de um quadro e; viaja com a textura ate o xrEndFrame.
 struct FrameTag {
@@ -24,7 +37,8 @@ struct FrameTag {
 void Load(HMODULE self);               // le shvr.ini (ao lado do .asi); nao inicializa nada
 IDirect3D9* Create9(UINT sdk);         // IDirect3D9 sobre 9On12, ou nullptr = usar o D3D9 comum
 void OnPresent(IDirect3DDevice9* dev, const FrameTag& tag);  // antes do Present real
-bool GetHead(Head* out);               // ultima pose publicada pela thread XR, sem bloquear no OpenXR
+bool GetHead(Head* out);
+bool GetControls(Controls* out);       // ultimo estado dos controles; false = sem sessao/controles               // ultima pose publicada pela thread XR, sem bloquear no OpenXR
 bool CaptureLeft(IDirect3DDevice9* dev);  // entre as passadas: backbuffer -> olho esquerdo
 void RequestDump();                    // [XR] DumpEyes=1: grava os dois olhos do proximo quadro em BMP
 void ReleaseDevice();                  // solta o que prende o device D3D9 (antes de CreateDevice/Reset)

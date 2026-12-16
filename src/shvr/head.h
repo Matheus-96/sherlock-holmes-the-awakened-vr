@@ -28,4 +28,7 @@ void AfterProjection(BYTE* cam);    // saida de 0x4F3440: a projecao do olho em 
 void RenderWorld();                 // o mundo vai ser desenhado nesta passada
 xr::FrameTag EndFrame();            // no Present: o que a imagem deste quadro e
 void LogSecond();
+// Transform do jogo, sem a cabeca, do ultimo quadro em 1a pessoa (direita, cima, tras, posicao; 1 u =
+// 1 m). false = fora do gameplay em 1a pessoa. So na thread do jogo.
+bool GameView(float xf[12]);
 }  // namespace head
