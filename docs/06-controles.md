@@ -36,6 +36,30 @@ Cada passo deve ficar separado por uma linha `MARK n`.
 - Como o jogo escolhe o objeto sob o cursor (alcance, raycast, função de picking).
 - Se o corpo do Sherlock é desenhado em 1ª pessoa e como isolar as mãos (`chr_sherlock_body`).
 
-## Resultados
+## Resultados da sonda de entrada (sessão de 2026-12-15, 23:07 a 23:10)
 
-_(a preencher com o log da sessão do usuário)_
+Sessão do usuário, `shvr.log` com 1528 linhas. Passos 6 (diálogo) e 8 (puzzle de digitação) não existiam no trecho do save: **sem dado** sobre eles. Os `F11` seguem a numeração do roteiro; sem os passos 6 e 8, os marcadores 6 e 8 caíram em outros passos (ver nota abaixo).
+
+### Observado
+
+- **Um só caminho para teclado e mouse, em todas as telas vistas** (menu, gameplay, inventário, inspeção): DirectInput 8, `GetDeviceData` com buffer (`SetProperty` BUFFERSIZE = 40, pedidos de 500 eventos, `cbObj` = 20). **Nenhum `GetDeviceState`.** O leitor é um só: `game.exe+0x1379C` (`0x0041379C`), para teclado e mouse.
+- O jogo faz `Acquire` e `Poll` nos dois devices a cada quadro (144/s a 72 fps) e lê os dois a cada quadro.
+- Devices: mouse `GUID_SysMouse` (cooperativo EXCLUSIVE|FOREGROUND, formato 16 bytes, 7 objetos, `flags=0x2` relativo), teclado `GUID_SysKeyboard` (NONEXCLUSIVE|FOREGROUND, 256 bytes). O jogo cria mais 7 devices a partir de `EnumDevices(type=0, ALLDEVICES)`, todos com **formato de mouse**; nunca foram lidos (`kind=3` sem `GetDeviceData`). **Nenhum joystick/gamepad** é criado ou lido.
+- **Menus e inventário usam o mesmo mouse relativo** (`dx/dy` do DirectInput) com o cursor do Windows oculto: o cursor visto no menu é desenhado pelo jogo. Botão esquerdo chega como bit 0 (`botoes=0x1`).
+- Cursor do Windows: `ShowCursor` e `SetCursor` pelo jogo em `game.exe+0x1E77C2`, `+0x1E78B1`, `+0x1E7D92`; `SetCursorPos(640,512)` e `ShowCursor` vêm de **dentro do `DINPUT8.dll`** do sistema (reacquire do mouse exclusivo), não do jogo. Nos trechos com cursor visível e sem leitura DI, o jogo estava sem foco (o usuário apertou Alt, `DIK 0x38`, para consultar o roteiro) [observado: a leitura DI some e volta com o Alt].
+- Scancodes de gameplay vistos (DIK, hex): `11 1E 1F 20` = W A S D, `17` = I (a tela 2D de modo=6 com `cam=0 render=1` que se seguiu é o inventário), `01` = Esc, `2E` = C (função não conferida), `57` = F11 (do mod).
+- Win32 em paralelo ao DI, sempre: `PeekMessageA` em `game.exe+0x3122B`; chegam `WM_KEYDOWN`/`WM_CHAR` com as teclas, e `GetKeyboardState` em `game.exe+0x1E7C89`. `GetAsyncKeyState` 72/s vem do `DINPUT8.dll` e do driver de vídeo (AMD), não do jogo. `WM_MOUSEMOVE` quase não aparece (cursor preso).
+- `WM_outra` chega em volume proporcional ao movimento do mouse (100 a 130/s com o mouse em movimento). [hipótese] mensagem interna do jogo ou do `dinput8`; tipo não registrado.
+
+### Consequências para a implementação [hipótese de projeto, a validar]
+
+- Dar para o jogo mouse e teclado virtuais no próprio `GetDeviceData` (patch de vtable na classe do mouse e do teclado, como a sonda faz): cobre andar, olhar, interagir, inventário e menus, sem tocar em Win32. Mouse relativo: o ponteiro do controle vira `dx/dy`.
+- Teclas viram eventos DIK (`ofs` = scancode, `data` bit 0x80). Mapear para a **tabela de teclas do jogo**, não para teclas fixas: ainda não sei onde fica essa tabela.
+- Texto (puzzle de digitação, nome de save): o jogo recebe `WM_CHAR` e chama `GetKeyboardState`; o teclado virtual provavelmente precisa postar `WM_CHAR` além do DIK. **Sem dado**: precisa de uma tela de digitação (nome do save, por exemplo).
+- Nota sobre os `F11`: o usuário apertou cada `F11` ao fim do passo; com os passos 6 e 8 ausentes, os blocos entre `MARK 5` e `MARK 8` são inspeção/mapa e pausa.
+
+### Pendências
+
+- Tela de digitação (WM_CHAR vs DIK): reroteirizar com o nome do save ou outro campo de texto.
+- Diálogo (escolha de resposta): não coberto.
+- Onde fica a tabela de teclas do jogo e quais ações o jogo lê (ver 6.2).
