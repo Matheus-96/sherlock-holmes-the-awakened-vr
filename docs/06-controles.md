@@ -169,7 +169,7 @@ Decisão do usuário: a proximidade da mão escolhe o objeto; **só o grip acion
   - a profundidade passa de `zona+0x1A4` (máximo) ou fica abaixo de `zona+0x1A0` (mínimo), quando esses campos são maiores que 0;
   - um raycast da câmera (`câmera+0x110`) até `+0x188` (`FUN_00623800`, flags `0x93`) bate em algo a mais de 0,5 antes do ponto;
   - os 8 cantos da caixa da zona (`zona+0x84`, passo `0xC`) à frente da câmera, projetados por `FUN_004F42D0`, ficam **todos** fora de 1024x768;
-  - um quadrado de lado `zona+0x1A8`, centrado na caixa projetada e recortado por `FUN_00468B20` (não lida), fica com menos de 3 pontos.
+  - sobram menos de 3 pontos depois do recorte. Os pontos são os cantos projetados mais os 4 cantos de um quadrado de lado `zona+0x1A8` centrado na caixa projetada, e `FUN_00468B20` (não lida) descarta parte deles.
 - A zona aqui vem de `[edi+4] + zona*0x1AC` com o ponto em `+0x188`, o mesmo deslocamento que `FUN_004F4650` lê em `[obj+0x6D0]`.
   Consequência: a oclusão continua sendo do jogo, e **a mão só escolhe zonas ao menos em parte na tela da câmera** (com a cabeça aplicada, a vista da cabeça). Alcançar algo fora da vista não funciona sem outro hook. A regra foi lida no código; o efeito no headset ainda não foi testado.
 - O leitor de entrada (`FUN_004136A0`) só processa a leitura quando o `GetDeviceData` devolve exatamente `DI_OK`. **Com `DI_BUFFEROVERFLOW` a leitura inteira é ignorada.** Eixos do mouse com `|v| > 1000` viram 0.
