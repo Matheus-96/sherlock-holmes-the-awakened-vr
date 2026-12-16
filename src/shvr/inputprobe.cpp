@@ -1,4 +1,5 @@
-// Sonda de entrada (#39). So log; nao altera nenhuma leitura.
+// Entrada (#39): sonda (log) e ponto de injecao dos controles Touch (controls::Inject no
+// GetDeviceData do teclado e do mouse).
 //
 // DirectInput: patch de vtable (nao inline) no IDirectInput8 e em cada classe de device, com o
 // original guardado por vtable. Win32: MinHook nas APIs de teclado, cursor e fila de mensagens.
@@ -7,6 +8,7 @@
 //  - "in-chamador:" na primeira vez que cada chamador (game.exe+RVA) usa cada API;
 //  - "in:" uma vez por segundo, so quando ha atividade. Casar com as linhas "tipo:" e "MARK n".
 #include "inputprobe.h"
+#include "controls.h"
 #include "log.h"
 
 #include <windows.h>
@@ -164,6 +166,8 @@ HRESULT __stdcall dGetDeviceData(void* self, DWORD cbData, void* rgdod, DWORD* i
     auto fn = reinterpret_cast<HRESULT(__stdcall*)(void*, DWORD, void*, DWORD*, DWORD)>(OrigOf(self, 10));
     HRESULT hr = fn(self, cbData, rgdod, inOut, flags);
     int kind = KindOf(self);
+    if ((kind == kKeyboard || kind == kMouse) && inOut && !(flags & 1)  /* DIGDD_PEEK */)
+        controls::Inject(kind, rgdod, cbData, inOut, asked, &hr);
     if (SUCCEEDED(hr) && inOut && rgdod && cbData >= sizeof(DWORD) * 2) {
         DWORD got = *inOut;
         for (DWORD i = 0; i < got; ++i) {

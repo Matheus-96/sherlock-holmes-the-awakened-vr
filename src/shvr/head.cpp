@@ -38,6 +38,12 @@ float g_orig[12], g_out[12];
 bool g_haveOut = false;
 
 std::atomic<float> g_gameYawDeg{0}, g_headYawDeg{0};
+
+// transform do jogo (sem a cabeca) do ultimo CamSet por quadro da camera do jogador (#39): as maos
+// vao ao mundo por ele. So a thread do jogo escreve e le.
+float g_view[12];
+bool g_viewFps = false;  // camera em 1a pessoa no gameplay (Blocked == nullptr)
+ULONGLONG g_viewAt = 0;
 std::atomic<long> g_walkSteps[2];
 std::atomic<long> g_applied{0}, g_stereoFrames{0}, g_pass1Us{0}, g_pass2Us{0};
 
@@ -209,6 +215,9 @@ const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time) {
         float game[12];
         const bool kept = g_haveOut && !memcmp(xf, g_out, sizeof(g_out));
         memcpy(game, kept ? g_orig : xf, sizeof(game));
+        memcpy(g_view, game, sizeof(g_view));
+        g_viewFps = Blocked(cam) == nullptr;
+        g_viewAt = GetTickCount64();
         if (!g_apply) {
             if (!kept) return xf;
             g_haveOut = false;
@@ -226,6 +235,12 @@ const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time) {
         g_reason = "memoria";
         return xf;
     }
+}
+
+bool GameView(float xf[12]) {
+    if (!g_viewFps || GetTickCount64() - g_viewAt > 200) return false;
+    memcpy(xf, g_view, sizeof(g_view));
+    return true;
 }
 
 void WalkDirection(float* dir, int path) {

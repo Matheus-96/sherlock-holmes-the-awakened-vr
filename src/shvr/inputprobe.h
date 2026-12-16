@@ -1,4 +1,4 @@
-// Sonda de entrada (#39): so log. Descobre por onde cada tela do jogo le teclado, mouse e cursor.
+// Entrada (#39): sonda (log) e hooks do DirectInput onde os controles Touch sao injetados.
 #pragma once
 
 namespace inputprobe {
