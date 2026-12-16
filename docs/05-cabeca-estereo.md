@@ -92,3 +92,49 @@ Log: `build/logs/shvr-5.1-sonda.log` (local). 11 marcas; saída com código 0. [
 
 **Cópia no começo do quadro** — observado no traço: depois do `Present` e antes do CamSet, o jogo faz `StretchRect` do backbuffer (1280x1024) para uma superfície própria, que não vira alvo de render no resto do quadro. [hipótese] É a imagem congelada do `Stillframe` ou uma textura lida no quadro seguinte; na segunda hipótese, o estéreo pode vazar a imagem de um olho no outro. Conferir registrando `SetTexture`.
 
+
+## Cabeça em mono
+
+A vista segue a cabeça com a **mesma imagem nos dois olhos**. É o teste interno antes do estéreo, sem aprovação própria.
+
+### Análise estática (REA/Ghidra) — observado
+
+- CamSet lê o ponteiro de EDX uma única vez (`rep movsd` de 12 dwords em `0x4F35C5`–`0x4F35D2`). Trocar o ponteiro no detour basta.
+- Na fonte 4 (modo `Game`), `0x411420` regrava os 9 floats da base a partir do quaternion, sem ler o valor anterior, e `0x411220` regrava a posição. A cabeça somada no quadro anterior não volta para a entrada.
+- Nas fontes que mantêm o transform anterior (0 e 1), o update copia `+0xEC`, que pode ser o nosso. O mod reconhece a própria saída e devolve o original.
+- `0x4F3270` e `0x4F3D70` recebem `+0xEC` depois do CamSet: o que vier delas (culling [hipótese]) já usa a câmera da cabeça.
+
+### Como funciona
+
+- `head.cpp`: no primeiro CamSet por quadro (`ret=0x4F3A1F`) decide se a vista segue a cabeça: modo `Game`, blender desligado, fonte 4, pose válida, e isso estável por 150 ms. Sair é imediato. Quadro sem CamSet ou sem RenderWorld vai para o painel.
+- `headmath.h`: transform = yaw do jogo (do vetor "direita") + pose da cabeça relativa ao recentrar. Pitch e roll do jogo são descartados. Testado por `build\tools\headtest\headtest.exe`.
+- `xr.cpp`: a thread XR publica a cabeça (prevista um período à frente); a pose usada no desenho viaja com a textura e é a enviada no `xrEndFrame`, numa camada de projeção com o FOV lido de `+0x19C`. As duas vistas usam a mesma imagem ([hipótese] o VDXR aceita; se recusar, o mod volta ao painel e registra).
+- `F10` recentra cabeça e painel. Ao voltar da cabeça para o painel, ele é reposicionado à frente; a referência não muda.
+- Limite de 72 fps depois do `Present`, com `PresentationInterval=IMMEDIATE`.
+
+Ini: `[Head] View` (1), `[Head] TestYawDeg` (0; diferente de 0 gira a vista sem headset), `[Video] FpsLimit` (72; 0 volta ao vsync do jogo). Um `shvr.ini` já instalado não ganha as seções novas; valem os padrões. A chave de modo mono entra junto com o estéreo (hoje só existe mono).
+
+### Menu, sem headset — observado (2026-12-15)
+
+`build/logs/shvr-5.1-mono-menu.log`: hooks `MH_OK`, 72 fps estável (13,5 a 14,2 ms na maior parte; um segundo com 6,6 a 21,2 ms), saída 0. **NÃO testado:** vista pela cabeça (precisa de gameplay).
+
+### Teste na tela (antes do headset)
+
+Com `[Head] TestYawDeg=30`: carregar um save, ficar parado sem mexer o mouse, andar, abrir o inventário, falar com alguém.
+
+- A vista aparece girada 30° para a esquerda, e `W` anda na direção do corpo (30° à direita do centro).
+- No log, `yawjogo` das linhas `cabeca:` fica parado com o mouse parado.
+- `vista: cabeca` em gameplay e `vista: painel (...)` nas telas.
+
+### Roteiro no headset
+
+`TestYawDeg=0`. A imagem em gameplay é uma janela de cerca de 73° × 45° presa à cabeça, com preto em volta: é o FOV do jogo, e alargar vem com o estéreo.
+
+1. Carregar um save, olhar para a frente e apertar `F10`.
+2. Olhar em volta, para cima, para baixo e inclinar a cabeça. O mundo fica parado? Algum objeto ou personagem acompanha a cabeça?
+3. Mover a cabeça para os lados e para a frente (6DoF).
+4. Inventário, pausa e um documento: vão para o painel, à frente? Voltando, a vista continua alinhada?
+5. Uma conversa: vai para o painel?
+6. Sair pelo menu.
+
+Limites conhecidos: andar segue o mouse, não a cabeça (yaw do corpo pendente); a mesma imagem nos dois olhos não dá profundidade; a tela de inspeção de objeto e o reflexo não foram testados.

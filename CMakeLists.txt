@@ -32,3 +32,4 @@ FetchContent_MakeAvailable(minhook)
 
 add_subdirectory(src/shvr)
 add_subdirectory(tools/xrprobe)
+add_subdirectory(tools/headtest)

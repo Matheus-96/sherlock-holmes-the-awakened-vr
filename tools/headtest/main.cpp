@@ -1,0 +1,77 @@
+// Testa as contas de src/shvr/headmath.h (#38). Sai com 0 se tudo bate.
+#include "headmath.h"
+#include <cstdio>
+
+using namespace headmath;
+
+static int g_failed = 0;
+static const float kDeg = 0.01745329252f;
+
+static void Check(const char* what, const float* got, const float* want, int n) {
+    for (int i = 0; i < n; ++i)
+        if (std::fabs(got[i] - want[i]) > 1e-4f) {
+            std::printf("FALHOU %s [%d]: %f != %f\n", what, i, got[i], want[i]);
+            ++g_failed;
+            return;
+        }
+}
+
+int main() {
+    // camera do jogo olhando para -Z, em (1, 2, 3)
+    const float game[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, 3};
+    float out[12];
+
+    Compose(game, Pose{}, out);
+    Check("cabeca no centro nao muda nada", out, game, 12);
+
+    // yaw de 90 graus do jogo: direita = -Z, tras = +X
+    const float turned[12] = {0, 0, -1, 0, 1, 0, 1, 0, 0, 1, 2, 3};
+    Compose(turned, Pose{}, out);
+    Check("yaw do jogo preservado", out, turned, 12);
+
+    // pitch do jogo (mouse) e descartado
+    const float c = std::cos(30 * kDeg), s = std::sin(30 * kDeg);
+    const float pitched[12] = {1, 0, 0, 0, c, s, 0, -s, c, 1, 2, 3};
+    Compose(pitched, Pose{}, out);
+    Check("pitch do jogo descartado", out, game, 12);
+
+    // cabeca 90 graus a esquerda com o jogo virado 90: olha para +Z
+    Pose left;
+    YawQuat(90 * kDeg, left.q);
+    Compose(turned, left, out);
+    const float back[3] = {0, 0, -1};
+    Check("yaw soma", out + 6, back, 3);
+
+    // cabeca olhando 30 graus para cima: a frente sobe
+    Pose up;
+    up.q[0] = std::sin(15 * kDeg);
+    up.q[3] = std::cos(15 * kDeg);
+    Compose(game, up, out);
+    const float backUp[3] = {0, -s, c};
+    Check("pitch da cabeca", out + 6, backUp, 3);
+
+    // 1 m para a frente da cabeca vira 1 m para a frente do jogo
+    Pose step;
+    step.p[2] = -1;
+    Compose(turned, step, out);
+    const float pos[3] = {0, 2, 3};
+    Check("posicao segue o yaw do jogo", out + 9, pos, 3);
+
+    // recentrar: a pose da referencia vira identidade, e andar para a frente dela vira -Z
+    Pose head;
+    YawQuat(90 * kDeg, head.q);
+    head.p[0] = 5;
+    head.p[1] = 1.6f;
+    const float ref[3] = {5, 1.6f, 0};
+    const float yaw = YawOfQuat(head.q);
+    Pose rel = Relative(head, yaw, ref);
+    const float id[4] = {0, 0, 0, 1}, zero[3] = {0, 0, 0}, fwd[3] = {0, 0, -1};
+    Check("recentrar zera a rotacao", rel.q, id, 4);
+    Check("recentrar zera a posicao", rel.p, zero, 3);
+    head.p[0] = 4;  // olhando para -X, 1 m a frente
+    rel = Relative(head, yaw, ref);
+    Check("frente da referencia", rel.p, fwd, 3);
+
+    std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
+    return g_failed != 0;
+}

@@ -48,6 +48,14 @@ CopyCtx g_game, g_xrCopy;
 CRITICAL_SECTION g_pubLock;
 ComPtr<ID3D12Resource> g_inter;
 UINT64 g_serial = 0;
+FrameTag g_interTag;  // o que g_inter contem (g_pubLock)
+FrameTag g_chainTag;  // o que a imagem solta no swapchain contem (g_lock)
+
+// pose da cabeca, publicada pela thread XR (g_poseLock, sempre curto)
+CRITICAL_SECTION g_poseLock;
+Head g_head;
+ULONGLONG g_headAt = 0;  // 0 = sem pose valida
+std::atomic<bool> g_headWanted{false};  // o jogo ja pediu a cabeca: hora de fixar a referencia
 
 // tempos por etapa, em ms
 enum Stage { kStretch, kUnwrap, kLock, kAcquire, kWaitImage, kFence, kSubmit, kRelease, kReturn, kTotal, kStages };
@@ -255,7 +263,9 @@ bool EnsureSwapchain(const D3D12_RESOURCE_DESC& d) {
 }
 
 // Copia src para a proxima imagem do swapchain. false = este quadro ficou de fora.
-bool CopyToSwapchain(CopyCtx& c, ID3D12Resource* src, Stats& st, Timer& t) {
+// Com "published", a etiqueta sai junto com a copia sob g_pubLock: a fila da GPU fica na mesma ordem
+// das publicacoes do jogo, entao a imagem nunca leva a pose de outro quadro.
+bool CopyToSwapchain(CopyCtx& c, ID3D12Resource* src, Stats& st, Timer& t, FrameTag* published = nullptr) {
     if (!g_acquired) {
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if (!Ok(xrAcquireSwapchainImage(g_chain, &ai, &g_index), "xrAcquireSwapchainImage"))
@@ -275,7 +285,13 @@ bool CopyToSwapchain(CopyCtx& c, ID3D12Resource* src, Stats& st, Timer& t) {
     if (!Begin(c)) return false;
     st.Add(kFence, t.Lap());
     RecordCopy(c.cl.Get(), g_images[g_index].texture, src, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    if (!Submit(c)) return false;
+    if (published) EnterCriticalSection(&g_pubLock);
+    const bool submitted = Submit(c);
+    if (published) {
+        *published = g_interTag;
+        LeaveCriticalSection(&g_pubLock);
+    }
+    if (!submitted) return false;
     st.Add(kSubmit, t.Lap());
     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     g_acquired = false;
@@ -296,7 +312,9 @@ void CopyPublished() {
     Timer t, total;
     EnterCriticalSection(&g_lock);
     g_xrStats.Add(kLock, t.Lap());
-    if (EnsureSwapchain(src->GetDesc()) && CopyToSwapchain(g_xrCopy, src.Get(), g_xrStats, t)) {
+    FrameTag tag;
+    if (EnsureSwapchain(src->GetDesc()) && CopyToSwapchain(g_xrCopy, src.Get(), g_xrStats, t, &tag)) {
+        g_chainTag = tag;
         g_imageReady = true;
         last = serial;
         if (held && held != src) WaitFor(g_xrCopy, g_xrCopy.value);
@@ -385,6 +403,32 @@ bool PlaceScreen(XrTime t, XrPosef* quad, XrPosef* axis) {
     return true;
 }
 
+// Publica a cabeca prevista para o proximo quadro do jogo. A referencia (yaw e posicao) so muda no
+// recentrar; entrar no painel nao mexe nela.
+void PublishHead(XrTime t, float* refYaw, float* refPos, bool* haveRef) {
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    const XrSpaceLocationFlags need =
+        XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    const bool ok = XR_SUCCEEDED(xrLocateSpace(g_view, g_local, t, &loc)) && (loc.locationFlags & need) == need;
+    Head h;
+    if (ok) {
+        const XrQuaternionf& q = loc.pose.orientation;
+        const XrVector3f& p = loc.pose.position;
+        h.local = {{q.x, q.y, q.z, q.w}, {p.x, p.y, p.z}};
+        if (!*haveRef && g_headWanted) {
+            *refYaw = headmath::YawOfQuat(h.local.q);
+            std::memcpy(refPos, h.local.p, sizeof(h.local.p));
+            *haveRef = true;
+            Log("xr: cabeca centrada em (%.2f %.2f %.2f), yaw %.1f graus", p.x, p.y, p.z, *refYaw * 57.2958f);
+        }
+        if (*haveRef) h.rel = headmath::Relative(h.local, *refYaw, refPos);
+    }
+    EnterCriticalSection(&g_poseLock);
+    g_head = h;
+    g_headAt = ok && *haveRef ? GetTickCount64() : 0;
+    LeaveCriticalSection(&g_poseLock);
+}
+
 // true uma vez a cada aperto
 bool Pressed(int vk, bool* down) {
     const bool now = (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -400,7 +444,9 @@ DWORD WINAPI XrThread(void*) {
     ULONGLONG quitAt = 0;
     XrTime last = 0;
     double sumMs = 0;
-    long frames = 0, shown = 0;
+    long frames = 0, shown = 0, headShown = 0;
+    float refYaw = 0, refPos[3] = {};
+    bool haveRef = false, wasHead = false, headBroken = false;
     while (!exited) {
         PollEvents(&exited);
         if (g_quit) {
@@ -425,7 +471,8 @@ DWORD WINAPI XrThread(void*) {
         if (last) sumMs += (fs.predictedDisplayTime - last) * 1e-6;
         last = fs.predictedDisplayTime;
 
-        if (Pressed(g_recenterKey, &recenterDown)) placed = false;
+        if (Pressed(g_recenterKey, &recenterDown)) placed = haveRef = false;
+        PublishHead(fs.predictedDisplayTime + fs.predictedDisplayPeriod, &refYaw, refPos, &haveRef);
         if (Pressed(g_curveKey, &curveDown)) {
             g_curved = !g_curved;
             Log("xr: painel %s", g_curved && g_cylExt ? "curvo" : "plano");
@@ -444,7 +491,31 @@ DWORD WINAPI XrThread(void*) {
         end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         end.layers = layers;
         EnterCriticalSection(&g_lock);
-        if (fs.shouldRender && g_imageReady) {
+        XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        XrCompositionLayerProjectionView views[2];
+        const bool head = g_chainTag.head && !headBroken;
+        // ao voltar ao painel, ele vai para a frente de onde a cabeca estiver olhando
+        if (wasHead && !head) placed = false;
+        wasHead = head;
+        if (fs.shouldRender && g_imageReady && head) {
+            // mono: os dois olhos recebem a mesma imagem, com a pose e o FOV usados no desenho
+            const headmath::Pose& p = g_chainTag.pose;
+            const float h = std::atan(g_chainTag.tanH), v = std::atan(g_chainTag.tanV);
+            for (XrCompositionLayerProjectionView& view : views) {
+                view = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+                view.pose = {{p.q[0], p.q[1], p.q[2], p.q[3]}, {p.p[0], p.p[1], p.p[2]}};
+                view.fov = {-h, h, v, -v};
+                view.subImage.swapchain = g_chain;
+                view.subImage.imageRect = {{0, 0}, {static_cast<int>(g_chainW), static_cast<int>(g_chainH)}};
+            }
+            proj.space = g_local;
+            proj.viewCount = 2;
+            proj.views = views;
+            layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj);
+            end.layerCount = 1;
+            ++shown;
+            ++headShown;
+        } else if (fs.shouldRender && g_imageReady) {
             if (!placed) placed = PlaceScreen(fs.predictedDisplayTime, &pose, &axis);
             if (placed) {
                 const XrRect2Di rect{{0, 0}, {static_cast<int>(g_chainW), static_cast<int>(g_chainH)}};
@@ -473,20 +544,29 @@ DWORD WINAPI XrThread(void*) {
         }
         const bool sent = Ok(xrEndFrame(g_sess, &end), "xrEndFrame");
         LeaveCriticalSection(&g_lock);
-        if (!sent) break;
+        if (!sent) {
+            if (!head || headBroken) break;
+            headBroken = true;  // o runtime recusou a projecao: segue so com o painel
+            Log("xr: camada de projecao recusada; vista pela cabeca so no painel");
+            continue;
+        }
         if (++frames == 600) {
-            Log("xr: 600 quadros, %ld com imagem, periodo medio %.2f ms", shown, sumMs / frames);
+            Log("xr: 600 quadros, %ld com imagem (%ld em projecao), periodo medio %.2f ms", shown, headShown,
+                sumMs / frames);
             if (g_xrStats.n) {
                 char line[400];
                 g_xrStats.Format(line, sizeof(line));
                 Log("xr: copia na thread XR (%ld quadros, media/max ms):%s", g_xrStats.n, line);
                 g_xrStats = Stats{};
             }
-            frames = shown = 0;
+            frames = shown = headShown = 0;
             sumMs = 0;
         }
     }
     g_sessRunning = false;
+    EnterCriticalSection(&g_poseLock);
+    g_headAt = 0;
+    LeaveCriticalSection(&g_poseLock);
     Log("xr: thread OpenXR encerrada");
     return 0;
 }
@@ -618,7 +698,7 @@ bool EnsureInter(D3D12_RESOURCE_DESC d) {
 }
 
 // backbuffer -> estagio -> desembrulha -> copia (swapchain ou textura nossa) -> devolve ao D3D9On12
-void Deliver(bool decouple) {
+void Deliver(bool decouple, const FrameTag& tag) {
     Timer t;
     IDirect3DSurface9* back = nullptr;
     HRESULT hr = g_owner->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
@@ -658,11 +738,12 @@ void Deliver(bool decouple) {
         if (EnsureInter(rd) && Begin(g_game)) {
             g_gameStats.Add(kFence, t.Lap());
             RecordCopy(g_game.cl.Get(), g_inter.Get(), res.Get(), D3D12_RESOURCE_STATE_COMMON);
+            EnterCriticalSection(&g_pubLock);
             if (Submit(g_game)) {
-                EnterCriticalSection(&g_pubLock);
+                g_interTag = tag;
                 ++g_serial;
-                LeaveCriticalSection(&g_pubLock);
             }
+            LeaveCriticalSection(&g_pubLock);
             g_gameStats.Add(kSubmit, t.Lap());
         }
     } else if (g_mode == 2) {
@@ -672,7 +753,10 @@ void Deliver(bool decouple) {
         // como na 4.1: espera a copia do quadro anterior antes de gravar a proxima
         WaitFor(g_game, g_game.value);
         g_gameStats.Add(kFence, t.Lap());
-        if (EnsureSwapchain(rd) && CopyToSwapchain(g_game, res.Get(), g_gameStats, t)) g_imageReady = true;
+        if (EnsureSwapchain(rd) && CopyToSwapchain(g_game, res.Get(), g_gameStats, t)) {
+            g_chainTag = tag;
+            g_imageReady = true;
+        }
         LeaveCriticalSection(&g_lock);
     }
     t.Lap();
@@ -690,6 +774,7 @@ void Deliver(bool decouple) {
 void Load(HMODULE self) {
     InitializeCriticalSection(&g_lock);
     InitializeCriticalSection(&g_pubLock);
+    InitializeCriticalSection(&g_poseLock);
     char path[MAX_PATH];
     DWORD n = GetModuleFileNameA(self, path, MAX_PATH);
     if (!n || n >= MAX_PATH) return;
@@ -732,7 +817,16 @@ IDirect3D9* Create9(UINT sdk) {
     return d3d;
 }
 
-void OnPresent(IDirect3DDevice9* dev) {
+bool GetHead(Head* out) {
+    g_headWanted = true;
+    EnterCriticalSection(&g_poseLock);
+    *out = g_head;
+    const ULONGLONG at = g_headAt;
+    LeaveCriticalSection(&g_poseLock);
+    return at && GetTickCount64() - at < 500;  // thread XR parada = sem cabeca
+}
+
+void OnPresent(IDirect3DDevice9* dev, const FrameTag& tag) {
     if (!g_dev || g_failed || (g_mode == 2 && !g_sessRunning)) return;
     if (dev != g_owner && !BindDevice(dev)) return;
     // as janelas de tempo nao misturam os dois caminhos
@@ -743,7 +837,7 @@ void OnPresent(IDirect3DDevice9* dev) {
         was = decouple;
     }
     Timer t;
-    Deliver(decouple);
+    Deliver(decouple, tag);
     g_gameStats.Add(kTotal, t.Lap());
     if (++g_gameStats.n == 375) {  // ~5 s a 75 fps
         char line[400];

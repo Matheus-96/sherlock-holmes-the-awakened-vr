@@ -1,4 +1,4 @@
-// Plugin de log (#17, #18, #19): hooks de camera e Present. A entrega ao headset (#20, #21) fica em xr.cpp.
+// Hooks de camera e Present (#17-#19, #38). Entrega ao headset em xr.cpp; vista pela cabeca em head.cpp.
 // Enderecos validos apenas para o game.exe de SHA-1 kExeSha1 (docs/00-descoberta.md).
 #include <windows.h>
 #include <wincrypt.h>
@@ -11,6 +11,7 @@
 #include <cstring>
 #include <MinHook.h>
 
+#include "head.h"
 #include "log.h"
 #include "probe.h"
 #include "xr.h"
@@ -40,6 +41,16 @@ bool Hook(const char* name, void* target, void* detour, void** original);
 namespace {
 
 const char kExeSha1[] = "68cd30df543a5003809605e7108e17e3594459da";
+
+void LoadVideoIni(HMODULE self, int* fpsLimit) {
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(self, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    char* dot = strrchr(path, '.');
+    if (!dot || dot + 5 > path + MAX_PATH) return;
+    strcpy_s(dot, path + MAX_PATH - dot, ".ini");
+    *fpsLimit = GetPrivateProfileIntA("Video", "FpsLimit", 72, path);
+}
 
 void OpenLog(HMODULE self) {
     char path[MAX_PATH];
@@ -330,6 +341,7 @@ DWORD WINAPI SummaryThread(void*) {
         Sleep(1000);
         QueryPerformanceCounter(&now);
         LogSecond(MsBetween(last, now) / 1000);
+        head::LogSecond();
         last = now;
     }
 }
@@ -360,13 +372,16 @@ struct Regs {
     DWORD edi, esi, ebp, esp, ebx, edx, ecx, eax, eflags, ret;
 };
 
-void __cdecl OnCamSet(const Regs* r) {
+void __cdecl OnCamSet(Regs* r) {
     Count(kCamSet);
     SampleCamSet(reinterpret_cast<const void*>(r->eax), reinterpret_cast<const void*>(r->edx),
                  r->ret);
     probe::CamSet(reinterpret_cast<const BYTE*>(r->eax), r->ret);
     if (r->ret == 0x004F3A1F) WatchCamera(reinterpret_cast<const BYTE*>(r->eax));
     SeeCamera(reinterpret_cast<const void*>(r->eax), "CamSet", reinterpret_cast<const void*>(r->ret));
+    // o popad do detour leva este EDX para o CamSet, que le o transform uma vez so (0x4F35D2)
+    r->edx = reinterpret_cast<DWORD>(head::CamSet(reinterpret_cast<const BYTE*>(r->eax),
+                                                  reinterpret_cast<const float*>(r->edx), r->ret));
 }
 void __cdecl OnCamApply(const Regs* r) {
     Count(kCamApply);
@@ -383,7 +398,10 @@ EVENT_HANDLER(RenderFrame)
 EVENT_HANDLER(RenderReflect)
 EVENT_HANDLER(RenderContexts)
 EVENT_HANDLER(RenderShadow)
-EVENT_HANDLER(RenderWorld)
+void __cdecl OnRenderWorld(const Regs* r) {
+    probe::Event("RenderWorld", r->eax, r->ret);
+    head::RenderWorld(reinterpret_cast<const BYTE*>(r->esi));
+}
 EVENT_HANDLER(RenderFlush)
 EVENT_HANDLER(EndAndPresent)
 
@@ -538,13 +556,50 @@ void LogParams(const char* what, const D3DPRESENT_PARAMETERS& p) {
         p.AutoDepthStencilFormat, p.Flags, p.FullScreen_RefreshRateInHz, p.PresentationInterval);
 }
 
+// Limite de quadros ([Video] FpsLimit, 0 = sem limite). Com ele o vsync do jogo sai (ForceInterval):
+// os dois juntos, a 72 e 75 Hz, alternariam esperas.
+int g_fpsLimit = 72;
+
+void LimitFps() {
+    if (g_fpsLimit <= 0) return;
+    static HANDLE timer = CreateWaitableTimerExA(
+        nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    static LONGLONG next = 0;
+    const LONGLONG period = g_qpcFreq.QuadPart / g_fpsLimit;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (now.QuadPart > next + period) next = now.QuadPart;  // atrasou (carga): nao tenta recuperar
+    next += period;
+    for (;;) {
+        QueryPerformanceCounter(&now);
+        const double ms = (next - now.QuadPart) * 1000.0 / g_qpcFreq.QuadPart;
+        if (ms <= 0) break;
+        if (ms > 1.5 && timer) {
+            LARGE_INTEGER due;
+            due.QuadPart = -static_cast<LONGLONG>((ms - 1.0) * 10000);
+            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+                WaitForSingleObject(timer, 100);
+        } else {
+            YieldProcessor();
+        }
+    }
+}
+
+// Copia dos parametros com o vsync desligado quando o limite do mod esta ativo.
+D3DPRESENT_PARAMETERS ForceInterval(const D3DPRESENT_PARAMETERS& p) {
+    D3DPRESENT_PARAMETERS out = p;
+    if (g_fpsLimit > 0) out.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    return out;
+}
+
 HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* d, const RECT* s, const RECT* dst, HWND w,
                                     const RGNDATA* r) {
     Count(kPresentDevice);
     SampleFrame();
     probe::OnPresent();
-    xr::OnPresent(d);
+    xr::OnPresent(d, head::EndFrame());
     HRESULT hr = oPresent(d, s, dst, w, r);
+    LimitFps();  // depois do Present: o proximo quadro (e a pose dele) comeca o mais tarde possivel
     static HRESULT last = S_OK;
     if (hr != last) Log("Present -> 0x%08lx", last = hr);
     return hr;
@@ -558,7 +613,15 @@ HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* p)
     Count(kReset);
     if (p) LogParams("Reset", *p);
     xr::ReleaseDevice();
-    HRESULT hr = oReset(d, p);
+    HRESULT hr;
+    if (p) {
+        D3DPRESENT_PARAMETERS copy = ForceInterval(*p);
+        hr = oReset(d, &copy);
+        copy.PresentationInterval = p->PresentationInterval;
+        *p = copy;
+    } else {
+        hr = oReset(d, p);
+    }
     Log("Reset -> 0x%08lx", hr);
     return hr;
 }
@@ -620,7 +683,15 @@ HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTY
     Log("CreateDevice: adapter=%u tipo=%d foco=%p behavior=0x%lx", adapter, type, focus, behavior);
     if (p) LogParams("CreateDevice", *p);
     xr::ReleaseDevice();
-    HRESULT hr = oCreateDevice(d3d, adapter, type, focus, behavior, p, out);
+    HRESULT hr;
+    if (p) {
+        D3DPRESENT_PARAMETERS copy = ForceInterval(*p);
+        hr = oCreateDevice(d3d, adapter, type, focus, behavior, &copy, out);
+        copy.PresentationInterval = p->PresentationInterval;
+        *p = copy;
+    } else {
+        hr = oCreateDevice(d3d, adapter, type, focus, behavior, p, out);
+    }
     Log("CreateDevice -> 0x%08lx device=%p", hr, out ? *out : nullptr);
     if (SUCCEEDED(hr) && out && *out) HookDevice(*out);
     return hr;
@@ -660,8 +731,11 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     InitializeCriticalSection(&g_sampleLock);
     QueryPerformanceFrequency(&g_qpcFreq);
     OpenLog(self);
-    Log("shvr: plugin carregado (#38 sonda de render)");
+    Log("shvr: plugin carregado (#38 cabeca mono)");
     xr::Load(self);
+    head::Load(self);
+    LoadVideoIni(self, &g_fpsLimit);
+    Log("video: FpsLimit=%d", g_fpsLimit);
     MH_STATUS s = MH_Initialize();
     if (s != MH_OK) {
         Log("MH_Initialize: %s", MH_StatusToString(s));
