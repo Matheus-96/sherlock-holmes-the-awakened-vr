@@ -11,5 +11,4 @@ void CamSet(const BYTE* cam, DWORD ret);
 void VsConstants(UINT reg, const float* v, UINT count);
 void Transform(D3DTRANSFORMSTATETYPE t);
 void OnPresent();                              // fim do quadro
-void AfterPresent();                           // o Present real ja voltou
 }  // namespace probe

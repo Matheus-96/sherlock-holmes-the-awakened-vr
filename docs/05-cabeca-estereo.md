@@ -90,7 +90,7 @@ Log: `build/logs/shvr-5.1-sonda.log` (local). 11 marcas; saída com código 0. [
 - Conversa e cutscene: modo `Dialog` (2), com o blender ligado por ~7 s; CamSet continua.
 - 3ª pessoa: modo `3d` (10).
 
-**Cópia no começo do quadro** — observado no traço: depois do `Present` e antes do CamSet, o jogo faz `StretchRect` do backbuffer (1280x1024) para uma superfície própria, que não vira alvo de render no resto do quadro. [hipótese] É a imagem congelada do `Stillframe` ou uma textura lida no quadro seguinte; na segunda hipótese, o estéreo pode vazar a imagem de um olho no outro. Conferir registrando `SetTexture`.
+**Cópia no começo do quadro** — atribuída aqui ao jogo por engano: é a do próprio mod (ver “Antes do estéreo”).
 
 
 ## Cabeça em mono
@@ -196,17 +196,13 @@ Análise estática (REA/Ghidra, 2026-12-15) para as perguntas que decidem o dese
 - [hipótese] Para a segunda passada não avançar nada por delta, zerar os três deltas durante ela. Duas alavancas: `0x40A9E0` já troca os deltas pelo argumento quando ele é ≥ 0 (um hook que passe 0 é a mais estreita), ou escrever em `*0x7DA268` e restaurar (pega também quem lê o global direto, como o trecho em `0x4ACF58`). Os leitores diretos dentro de RenderFrame ainda não foram classificados. Um relógio próprio em algum efeito escaparia das duas; conferir no jogo.
 - RenderFlush duas vezes: [hipótese] a interface 2D fica na mesma posição nos dois olhos (disparidade zero). Aceitável até a #40.
 
-### Cópia do backbuffer (sonda)
+### Cópia do backbuffer — é do mod (observado, 2026-12-15)
 
-`probe.cpp` identifica o `StretchRect` do backbuffer entre o `Present` e o primeiro `BeginScene`, pede a textura dona da superfície (`GetContainer`) e conta quem a lê, sempre ligado (sem `F11`): linhas `copia:`. `lendo=1` significa `SetTexture` da textura ou `StretchRect` a partir da superfície. `em_jogo` conta leituras em quadros com o CamSet do update (os que seriam desenhados duas vezes: é onde um olho vazaria no outro); `em_tela`, as demais.
+O `StretchRect` do backbuffer visto entre o `Present` e o CamSet é o de `xr.cpp` (`Deliver`: backbuffer → superfície de entrega ao headset). O traço escreve `Present` antes de o mod entregar o quadro, o que o fazia parecer o começo do quadro seguinte.
 
-Menu, sem headset — observado (`build/logs/shvr-5.1-estereo-menu.log`): hook `Device::SetTexture` `MH_OK`, 72 fps, saída 0. A detecção da cópia **não foi exercitada**: o menu inicial não faz a cópia, e não saiu linha `copia:`.
+- Uma sonda para achar quem lia a “cópia do jogo” não registrou nada; um diagnóstico mostrou o `StretchRect` antes do `Present` real, com origem no backbuffer.
+- Com o runtime ativo (`xr: estagio` no log) a cópia aparece, inclusive no menu; no teste de menu sem headset (`xrGetSystem` falhou) não houve `copia:` nem linha de estágio. A sessão da sonda que originou a dúvida tinha a entrega ativa.
 
-### Roteiro da sonda (na tela, sem headset)
+Não há cópia do jogo entre quadros para vazar de um olho no outro. O `StretchRect` do meio do quadro, dentro de RenderWorld, alimenta o pós-processo e é refeito em cada passada. Alvos intermediários do pós-processo que guardem imagem de um quadro para o outro não foram verificados. A sonda foi removida.
 
-1. Carregar um save, andar alguns segundos e apertar `F11` em gameplay, esperando ~2 s. Isso confere a detecção: o destino do `StretchRect` no traço tem de ser o da linha `copia: destino=`. Sem essa linha, a sonda falhou (não significa que não houve cópia).
-2. Se houver água, vidro ou espelho por perto, olhar para ele ~3 s (refração é o leitor mais provável em gameplay; sem isso, `em_jogo=0` não descarta o vazamento).
-3. Abrir o inventário, esperar ~3 s, fechar.
-4. Abrir um documento, esperar ~3 s, fechar.
-5. Menu de pausa, ~3 s, voltar.
-6. Andar mais alguns segundos e sair pelo menu.
+A sessão em gameplay desta rodada (`build/logs/shvr-5.1-estereo-jogo.log`) não mostrou outra novidade: as telas 2D e a 3ª pessoa foram para o painel e voltaram para a cabeça.
