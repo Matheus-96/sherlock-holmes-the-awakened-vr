@@ -269,7 +269,7 @@ Esperado: imagem menos nítida que a ideal (cada olho sai do backbuffer 1280x102
 **Andar**
 
 - `0x411220` recebe o controller em EBX, a saída (3x4: direita, cima, trás, posição) em EDI e um ponteiro de tempo na pilha (`ret 4`). O andar (`0x585520` e `0x589A70`) o chama e vira o corpo para o yaw da câmera a cada quadro, mesmo parado.
-- A direção do passo sai de uma função por tipo de personagem: `0x5866A0` (chamada só por `0x589A70`) e `0x584AB0` (só por `0x585520`). Componente em EAX, vetor de saída em ESI, sem argumentos na pilha. [hipótese] Só um dos dois é o do jogador.
+- A direção do passo sai de uma função por tipo de personagem: `0x5866A0` (chamada só por `0x589A70`) e `0x584AB0` (só por `0x585520`). Componente em EAX, vetor de saída em ESI, sem argumentos na pilha. Observado no headset: o jogador usa `0x5866A0`.
 - A orientação do corpo/modelo volta para a câmera: `0x621730`, `0x4F3330` (entrada do blender) e `0x5860F0` leem o transform do modelo e o gravam no controller (`0x4428D0`).
 
 ### Como funciona
@@ -283,7 +283,12 @@ Esperado: imagem menos nítida que a ideal (cada olho sai do backbuffer 1280x102
 
 - `headtest`: o passo à frente e o lateral giram como a vista.
 - Menu (`build/logs/shvr-5.1-yaw-menu.log`): hooks `MH_OK`, 72 fps, saída 0.
-- **NÃO testado:** andar em gameplay.
+- Andar em gameplay ficou para o headset (abaixo); o roteiro na tela não foi executado.
+
+### Testado no headset — 2026-12-15
+
+- [relato] Aprovado: "perfeito, pode mergear". Sem retorno item a item do roteiro.
+- Observado (`build/logs/shvr-5.1-yaw-headset.log`): 867 passos virados pela cabeça, todos por `0x5866A0` (`andar=A/0`), estéreo a 72 fps, sem `FALHA`, saída 0.
 
 ### Roteiro na tela (sem headset)
 
