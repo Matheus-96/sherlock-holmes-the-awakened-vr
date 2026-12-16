@@ -474,7 +474,15 @@ Código no branch; **não testado no jogo** (compilado, não instalado).
 
 ### Só os braços (`[Body] ArmsOnly=1`, decisão do usuário em 2026-12-16)
 
-O usuário prefere esconder o corpo e manter só os braços. Implementado; **não testado no jogo**.
+O usuário prefere esconder o corpo e manter só os braços.
+
+**Testado com o headset em 2026-12-16 (08:40, `Show=1`, `ArmsOnly=1`, `KeepClavicles=1`): aprovado pelo usuário ("ficou ótimo").** No `shvr.log` (observado):
+
+- `corpo: ator … "sherlock" partes=12 elementos=12; chr_sherlock_head=1`;
+- `so os bracos: 27 ossos colapsados, 40 mantidos (clavicula mantida)`;
+- em 1ª pessoa, por segundo: `chamadas=144 mostrado=144 … flags-mudaram=0 ossos-colapsados=1944`, isto é, 27 ossos × 72 quadros;
+- o colapso acontece uma vez por quadro: o jogo não refez as matrizes entre as duas passadas;
+- `flags-mudaram` ficou 0 em todas as 18 linhas.
 
 - Ossos mantidos: `upperarm`, `forearm`, `hand`, `finger*` e, com `KeepClavicles=1` (padrão), as clavículas. `bip01` e `root` ficam como estão (sem vértices).
 - Nos demais (pélvis, coluna, pescoço, cabeça, pernas, rosto), a base 3x3 da matriz `+0x154` vai a zero e a posição fica. Os vértices colapsam sobre a junta do próprio osso. Tronco, pernas e cabeça viram linhas sobre o esqueleto, com triângulos de área zero.
