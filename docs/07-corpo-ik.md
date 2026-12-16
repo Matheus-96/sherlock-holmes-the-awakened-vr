@@ -577,7 +577,7 @@ Código no branch. Testes da matemática em `tools/iktest` (passam). **Testado e
   - uma vez: `corpo: IK braco l/r: upperarm=… forearm=… hand=… dedos=15`;
   - por segundo: `ik: quadros=… maos=E/D fora-do-alcance=E/D refeitos=… falhas=…; mao direita (frente cima direita) a … m do ombro`.
 - **Riscos [hipótese]:**
-  - Os ombros ficam presos ao ator, que segue o yaw do jogo, não o da cabeça. Girar o tronco ou a cadeira sem girar no analógico leva o alvo para longe do ombro: braço esticado ou cruzando o peito.
+  - Os ombros ficam presos ao ator, que segue o yaw do jogo, não o da cabeça. Girar o tronco ou a cadeira sem girar no analógico leva o alvo para longe do ombro: braço esticado ou cruzando o peito. Tratado em "Corpo segue a cabeça em 6DoF".
   - O braço do usuário não tem o comprimento do do Sherlock (0,495 m do ombro ao pulso).
   - O ombro fica 0,26 m abaixo da câmera e 0,18 m para o lado. Inclinar o corpo move as mãos, mas não os ombros.
   - Sem a dobra dos dedos pelo gatilho ou grip: a mão fica no idle semiaberto. É assunto para a 5.2/5.4 seguinte.
