@@ -157,6 +157,7 @@ float g_ikPitch = 45 * kDegToRad;            // [Body] HandPitchDeg
 float g_ikWrist[3] = {-0.06f, 0.0f, 0.03f};  // [Body] WristOffsetCm: dedos, polegar, dorso (m)
 float g_ikTwist = 0.5f;                      // [Body] ForearmTwist
 float g_ikTestCm = 0;                        // [Body] ArmIKTestCm: maos falsas sem headset
+float g_ikScale = 1;                         // [Body] ArmScale: tamanho do braco e da mao
 
 struct Arm {
     int upper = -1, fore = -1, hand = -1;
@@ -233,6 +234,7 @@ bool ApplyArm(BYTE* actor, int s) {
     prm.pole[1] = -1.0f;
     prm.pole[2] = s ? 0.4f : -0.4f;
     prm.twistShare = g_ikTwist;
+    prm.scale = g_ikScale;
     bool reached = false;
     if (!armik::Solve(u, f, h, g_ikTarget[s] + 9, g_ikTarget[s], prm, ou, of, oh, &reached)) {
         InterlockedIncrement(&g_ikFailed);
@@ -248,7 +250,7 @@ bool ApplyArm(BYTE* actor, int s) {
         float* m = BoneMatrix(bones, arm.children[k]);
         g_ikSaved[s][n].bone = arm.children[k];
         memcpy(g_ikSaved[s][n++].m, m, sizeof(float) * kMatrixFloats);
-        armik::Rebase(h, oh, m, m);
+        armik::Rebase(h, oh, m, m, g_ikScale);
     }
     g_ikSavedCount[s] = n;
     memcpy(BoneMatrix(bones, arm.upper), ou, sizeof(ou));
@@ -330,6 +332,44 @@ void ArmsEnd() {
                 memcpy(BoneMatrix(bones, g_ikSaved[s][k].bone), g_ikSaved[s][k].m, sizeof(float) * kMatrixFloats);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+}
+
+// ---------------------------------------------------------------- desenho forcado
+// Dentro de 0x4641E0, cada pedaco (subset) do LOD atual de uma parte visivel passa por um teste de
+// frustum com o volume em subset+0x131C; so com ele o pedaco e marcado para desenho (subset+0x1215
+// bit 0x2), e a parte (+0xC bit 0x2) e o ator (+0x148 bit 0x8) tambem. No corpo do Sherlock em 1a
+// pessoa esse volume tem raio 0 na pelvis: olhando para a frente o teste falha e os bracos somem
+// (quinta sessao Frida, docs/07-corpo-ik.md). Depois do original, o hook marca como desenhados os
+// pedacos das partes visiveis, o mesmo que o jogo faz quando o teste passa.
+const int kLodStride = 0x13C;
+const int kSubsetStride = 0x1424;
+volatile LONG g_forced;
+
+void ForceDraw(BYTE* actor) {
+    BYTE* parts = *reinterpret_cast<BYTE**>(actor + 0x6C0);
+    const int count = *reinterpret_cast<const int*>(actor + 0x6C8);
+    if (!parts || count <= 0 || count > kMaxParts) return;
+    bool any = false;
+    for (int i = 0; i < count; ++i) {
+        BYTE* part = parts + i * kPartStride;
+        DWORD* flags = reinterpret_cast<DWORD*>(part + 0xC);
+        if (!(*flags & 0x1) || (*flags & 0x1000)) continue;  // nao visivel, ou o jogo pula o laco
+        const int lod = *reinterpret_cast<const int*>(part + 0x3D4);
+        if (lod < 0 || lod > 8) continue;
+        const BYTE* lodBase = part + 0x10 + lod * kLodStride;
+        BYTE* subsets = *reinterpret_cast<BYTE* const*>(lodBase);
+        const int n = *reinterpret_cast<const int*>(lodBase + 8);
+        if (!subsets || n <= 0 || n > 64) continue;
+        for (int k = 0; k < n; ++k) {
+            BYTE* f = subsets + k * kSubsetStride + 0x1215;
+            if (!(*f & 0x1) || (*f & 0x2)) continue;
+            *f |= 0x2;
+            *flags |= 0x2;
+            any = true;
+            InterlockedIncrement(&g_forced);
+        }
+    }
+    if (any) *reinterpret_cast<DWORD*>(actor + 0x148) |= 0x8;
 }
 
 const char* ActorName(BYTE* actor) {
@@ -428,6 +468,7 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
             *reinterpret_cast<DWORD*>(parts + hidden[k] * kPartStride + 0xC) |= kShown;
         if (hiddenCount) InterlockedExchangeAdd(&g_partsHidden, hiddenCount);
         if (*reinterpret_cast<const DWORD*>(actor + 0x148) & 0x4) {  // vai ser desenhado
+            ForceDraw(actor);
             g_seenFrame = g_frame;
             CollapseBones(actor);
             if (g_armIK) ArmsRedo(actor);
@@ -460,13 +501,19 @@ void LoadArmTuning() {
     g_ikTwist = static_cast<float>(atof(text));
     GetPrivateProfileStringA("Body", "ArmIKTestCm", "0", text, sizeof(text), g_iniPath);
     g_ikTestCm = static_cast<float>(atof(text));
+    GetPrivateProfileStringA("Body", "ArmScale", "1", text, sizeof(text), g_iniPath);
+    g_ikScale = static_cast<float>(atof(text));
+    if (!(g_ikScale >= 0.5f && g_ikScale <= 2)) {
+        Log("corpo: ArmScale fora de 0,5..2, usando 1");
+        g_ikScale = 1;
+    }
     // o shvr.ini tambem muda pelo CountsPerDeg da calibracao do giro: so loga o que mudou aqui
-    static float last[6] = {1e9f};
-    const float now[6] = {pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm};
+    static float last[7] = {1e9f};
+    const float now[7] = {pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm, g_ikScale};
     if (!memcmp(last, now, sizeof(now))) return;
     memcpy(last, now, sizeof(now));
-    Log("corpo: IK HandPitchDeg=%.0f WristOffsetCm=%.1f,%.1f,%.1f ForearmTwist=%.2f ArmIKTestCm=%.0f", pitchDeg,
-        w[0], w[1], w[2], g_ikTwist, g_ikTestCm);
+    Log("corpo: IK HandPitchDeg=%.0f WristOffsetCm=%.1f,%.1f,%.1f ForearmTwist=%.2f ArmIKTestCm=%.0f ArmScale=%.2f",
+        pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm, g_ikScale);
 }
 
 }  // namespace
@@ -558,9 +605,11 @@ void LogSecond() {
     const LONG hidden = InterlockedExchange(&g_partsHidden, 0);
     const LONG changed = InterlockedExchange(&g_flagsChanged, 0);
     const LONG collapsed = InterlockedExchange(&g_collapsedBones, 0);
+    const LONG forced = InterlockedExchange(&g_forced, 0);
     if (calls || changed)
-        Log("corpo: chamadas=%ld mostrado=%ld partes-escondidas=%ld flags-mudaram=%ld ossos-colapsados=%ld",
-            calls, shown, hidden, changed, collapsed);
+        Log("corpo: chamadas=%ld mostrado=%ld partes-escondidas=%ld flags-mudaram=%ld ossos-colapsados=%ld "
+            "pedacos-forcados=%ld",
+            calls, shown, hidden, changed, collapsed, forced);
     const LONG frames = InterlockedExchange(&g_ikFrames, 0);
     const LONG hl = InterlockedExchange(&g_ikHands[0], 0), hr = InterlockedExchange(&g_ikHands[1], 0);
     const LONG ol = InterlockedExchange(&g_ikOutOfReach[0], 0), orr = InterlockedExchange(&g_ikOutOfReach[1], 0);

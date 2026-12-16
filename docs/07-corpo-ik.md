@@ -582,6 +582,40 @@ Código no branch, compilado; **não testado no jogo**. Testes da matemática em
   - O ombro fica 0,26 m abaixo da câmera e 0,18 m para o lado. Inclinar o corpo move as mãos, mas não os ombros.
   - Sem a dobra dos dedos pelo gatilho ou grip: a mão fica no idle semiaberto. É assunto para a 5.2/5.4 seguinte.
 
+### Primeiro teste no headset (2026-12-16, 09:04, observado)
+
+Build com `ArmIK=1` e `ArmIKTestCm=40`. Os controles estavam rastreados e passaram por cima das mãos falsas.
+
+- No `shvr.log`:
+  - `IK braco l: upperarm=24 forearm=20 hand=21 dedos=15` e `IK braco r: upperarm=49 forearm=45 hand=46 dedos=15`. O pai em `+0x1C8` acha os 15 dedos de cada mão;
+  - por segundo, `ik: quadros=70..73 maos=N/N fora-do-alcance=0/0 falhas=0`, com a mão direita a 0,27–0,37 m do ombro;
+  - `refeitos=2` num segundo, e 0 nos demais: às vezes o jogo refaz os ossos no meio do quadro, e a IK escreve de novo.
+- Relato do usuário: "está tudo bem, poderia ser um pouco maior". Os braços seguem os controles e os cotovelos dobram certo.
+- **Defeito:** olhando para a frente, os braços somem; aparecem só olhando para baixo.
+
+### Quinta sessão Frida: o culling do corpo (2026-12-16, 09:12, observado)
+
+Script só de leitura (`probe54e_cull.js`, no scratchpad), com hook em `0x4418A0` ligado 100 ms a cada 2 s. O código foi lido no jogo aberto (`Instruction.parse`).
+
+- Objeto de frustum em `câmera+0x3D4`, vtable `0x66CE90`. O método `+8` (`0x4418A0`, `thiscall`, `ret 4`) testa um volume e devolve AL = visível:
+  - o tipo vem do método `+4` do volume;
+  - tipo 1: esfera com centro em `+0x58` e raio em `+0x64`;
+  - tipo 0: esfera com centro em `+0xF4` e raio em `+0x100`, depois uma caixa em `+4` (`0x440B90`).
+- Dentro de `0x4641E0` (`0x464803`–`0x46489C`), para cada parte visível (`+0xC` bit `0x1`, sem o bit `0x1000`):
+  - o LOD atual fica em `parte+0x10 + LOD*0x13C`, com o LOD em `parte+0x3D4`;
+  - os pedaços (subsets) estão em `[LOD+0]`, contagem `[LOD+8]`, passo `0x1424`;
+  - cada pedaço passa por `0x4F2C30` (alcance) e pelo frustum com o volume em `subset+0x131C`;
+  - se passa e `subset+0x1215` tem o bit `0x1`, o pedaço ganha o bit `0x2` (desenhar), a parte ganha `+0xC` bit `0x2` e, depois do laço, o ator ganha `+0x148` bit `0x8`.
+- O volume do corpo do Sherlock tem **raio 0**, no ponto (0; 0,973; 0) do modelo (a pélvis): 0 visível de 10 e 0 de 15, com a câmera olhando para a frente ou para cima. Só entra na vista quando o jogador olha para baixo o bastante para ver a pélvis.
+- O volume é atualizado por `0x45D8E0`, pelo método `+0x14` do volume. [hipótese] Ele é transformado pela matriz de um osso (a pélvis), e o raio 0 vem do colapso do "Só os braços", que zera essa base.
+
+### Correção: desenho forçado e escala (código, 2026-12-16)
+
+- Na visibilidade, depois do original, para o Sherlock em 1ª pessoa com o corpo à mostra (`+0x148` bit `0x4`): os pedaços do LOD atual das partes visíveis com `subset+0x1215` bit `0x1` ganham o bit `0x2`; a parte ganha `+0xC` bit `0x2` e o ator `+0x148` bit `0x8`. É o mesmo que o jogo faz quando o teste de frustum passa.
+  - A cabeça escondida fica de fora: o original limpa o bit `0x1` dela.
+  - O log por segundo do corpo ganha `pedacos-forcados`.
+- `[Body] ArmScale` (padrão 1, de 0,5 a 2), relido com o jogo aberto: multiplica os comprimentos do braço e do antebraço, as linhas das três matrizes e os dedos (eixos e distância à mão). O ombro fica no lugar, e o alcance cresce na mesma proporção.
+
 ## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
 
 No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação de andar (observado na tela na segunda sessão Frida). O que o jogo oferece (estática):

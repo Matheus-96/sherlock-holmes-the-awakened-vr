@@ -85,8 +85,9 @@ inline void AxesToModel(const float actor[12], const float in[9], float out[9]) 
 
 // Filho rigido do osso "parent": refaz a matriz do filho para o osso que foi de oldParent a newParent.
 // Os eixos dos pais sao usados normalizados (a escala do filho fica a dele).
+// scale: o filho cresce junto (eixos e distancia ao pai), como o braco com Params::scale.
 inline void Rebase(const float oldParent[12], const float newParent[12], const float child[12],
-                   float out[12]) {
+                   float out[12], float scale = 1) {
     float o[9], n[9];
     for (int r = 0; r < 3; ++r) {
         for (int i = 0; i < 3; ++i) {
@@ -106,7 +107,7 @@ inline void Rebase(const float oldParent[12], const float newParent[12], const f
         }
         const float c[3] = {Dot(v, o), Dot(v, o + 3), Dot(v, o + 6)};
         for (int i = 0; i < 3; ++i) {
-            res[3 * r + i] = c[0] * n[i] + c[1] * n[3 + i] + c[2] * n[6 + i];
+            res[3 * r + i] = (c[0] * n[i] + c[1] * n[3 + i] + c[2] * n[6 + i]) * scale;
             if (r == 3) res[9 + i] += newParent[9 + i];
         }
     }
@@ -116,10 +117,12 @@ inline void Rebase(const float oldParent[12], const float newParent[12], const f
 struct Params {
     float pole[3] = {0, -1, 0};  // para onde o cotovelo aponta (espaco do modelo)
     float twistShare = 0.5f;     // fracao do giro da mao (em torno do antebraco) que o antebraco leva
+    float scale = 1;             // tamanho do braco e da mao (comprimentos e eixos); o ombro fica
 };
 
 // Resolve o braco: ombro (upper) fica; cotovelo pelo polo; pulso no alvo (ou o mais perto que o braco
-// alcanca); mao com os eixos do alvo. Comprimentos e escala das linhas vem das matrizes de entrada.
+// alcanca); mao com os eixos do alvo. Comprimentos e escala das linhas vem das matrizes de entrada,
+// vezes Params::scale.
 // Devolve false se as matrizes de entrada forem degeneradas (nada escrito). *reached = alvo alcancado.
 inline bool Solve(const float upper[12], const float fore[12], const float hand[12], const float targetPos[3],
                   const float targetAxes[9], const Params& prm, float outUpper[12], float outFore[12],
@@ -131,7 +134,8 @@ inline bool Solve(const float upper[12], const float fore[12], const float hand[
     Sub(E, S, se);
     Sub(W, E, ew);
     Sub(W, S, sw);
-    const float a = Len(se), b = Len(ew);
+    if (!(prm.scale > 0.1f && prm.scale < 10)) return false;
+    const float a = Len(se) * prm.scale, b = Len(ew) * prm.scale;
     if (a < 1e-3f || b < 1e-3f) return false;
 
     float n[3];
@@ -235,7 +239,7 @@ inline bool Solve(const float upper[12], const float fore[12], const float hand[
     float res[3][12];
     for (int k = 0; k < 3; ++k) {
         for (int r = 0; r < 3; ++r) {
-            const float l = Len(in[k] + 3 * r);
+            const float l = Len(in[k] + 3 * r) * prm.scale;
             for (int i = 0; i < 3; ++i) res[k][3 * r + i] = axes[k][r][i] * l;
         }
         for (int i = 0; i < 3; ++i) res[k][9 + i] = pos[k][i];

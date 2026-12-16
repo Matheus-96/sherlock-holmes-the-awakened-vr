@@ -220,7 +220,27 @@ int main() {
         Check("esquerda: deslocamento do pulso", pos, wantL, 3);
     }
 
-    // 7. ator: modelo X = frente; do mundo para o modelo e de volta
+    // 7. escala: comprimentos e linhas crescem; o pulso continua no alvo; dedo cresce com a mao
+    {
+        Params big;
+        big.scale = 1.2f;
+        for (int i = 0; i < 3; ++i) big.pole[i] = E[i] - S[i];
+        const float t[3] = {S[0] + 0.1f, S[1] - 0.3f, S[2] + 0.2f};
+        CheckTrue("escala resolve", Solve(upper, fore, hand, t, hand, big, ou, of, oh, &reached));
+        Check("escala: pulso no alvo", oh + 9, t, 3, 1e-3f);
+        CheckTrue("escala: braco", std::fabs(Dist(of + 9, ou + 9) - a * 1.2f) < 1e-4f);
+        CheckTrue("escala: antebraco", std::fabs(Dist(oh + 9, of + 9) - b * 1.2f) < 1e-4f);
+        CheckTrue("escala: linhas", std::fabs(Len(ou) - 1.2f) < 1e-4f && std::fabs(Len(of + 3) - 1.2f) < 1e-4f &&
+                                        std::fabs(Len(oh + 6) - 1.2f) < 1e-4f);
+        float finger[12], out[12];
+        for (int i = 0; i < 9; ++i) finger[i] = hand[i];
+        for (int i = 0; i < 3; ++i) finger[9 + i] = W[i] + hand[i] * 0.09f;
+        Rebase(hand, hand, finger, out, 1.2f);
+        CheckTrue("escala: dedo mais longe", std::fabs(Dist(out + 9, hand + 9) - 0.09f * 1.2f) < 1e-4f);
+        CheckTrue("escala: eixo do dedo", std::fabs(Len(out) - 1.2f) < 1e-4f);
+    }
+
+    // 8. ator: modelo X = frente; do mundo para o modelo e de volta
     {
         const float yaw = 84 * kDeg;
         const float actor[12] = {std::cos(yaw), 0, std::sin(yaw), 0, 1, 0, -std::sin(yaw), 0, std::cos(yaw), 5, -2, 7};
