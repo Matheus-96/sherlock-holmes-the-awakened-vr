@@ -31,7 +31,7 @@ Caminho: `cenas = *0x7DA260` → `cena = obj(cenas+0x10 [cenas+0x1C])` → `ator
 | `ator+0x6C0`, `+0x6C8` | partes da malha (passo `0x3DC`) e contagem; flags da parte em `+0xC` (bit `0x1` visível, `0x2` desenhada [hipótese]) |
 | esqueleto `+0x34` | ordem de atualização (índices); contagem em `+0x48` |
 | esqueleto `+0x40` | ossos, **ordenados por nome**, passo `0x1D8` (= `ator+0x520`) |
-| esqueleto `+0x8C` | contagem parcial, usada quando o ator não está visível |
+| esqueleto `+0x8C` | contagem parcial, usada quando o ator não está visível e não há `forçar` (o jogador sempre tem) |
 | esqueleto `+0xC` | transform da raiz (usado como pai dos ossos sem pai) |
 | esqueleto `+0x4C`, `+0x58` | controladores por osso (passo `0x140`) e "olhar para" (passo `0x68`) |
 
@@ -61,7 +61,13 @@ Unidade: metros. `headmath.h` usa a mesma convenção do jogo e do OpenXR (mão 
 3. Refaz a matriz no mundo: base = escala, `0x411420` (quaternion → base), `0x43CA60` com a posição, e `0x43CA60` com o pai.
 
 - Nada roda sem ao menos um destes: `esqueleto+4` bit `0x10`, `ator+0x148` bit `0x40`, `ator+0x14C` bit `0x100`.
-- Só atualiza **todos** os ossos se `ator+0x148` bit `0x8` (ou o argumento `forçar`, de `ator+0x148` bit `0x20000`). Senão atualiza 0 ou `esqueleto+0x8C` ossos. [hipótese] Se o jogador não é visível em 1ª pessoa, os braços nem são animados.
+- Só atualiza **todos** os ossos se `ator+0x148` bit `0x8` (ou o argumento `forçar`, de `ator+0x148` bit `0x20000`). Senão atualiza 0 ou `esqueleto+0x8C` ossos, sempre os primeiros na ordem de atualização (`esqueleto+0x34`).
+- Argumentos das três chamadas (observado nos bytes):
+  - `0x4606D0` (`0x4609B2`): `forçar = (ator+0x148 & 0x20000) != 0`. O bit `0x20000` é o do **personagem principal** (`0x464170`, `Select main character`). Então o esqueleto do Sherlock é atualizado **inteiro** a cada passada, visível ou não. Com `forçar`, também rodam o controlador "olhar para" e a segunda camada de anim.
+  - `0x461840` (`0x461A2D`): parcial = 1, forçar = 0 (criação).
+  - `0x4641E0` (`0x464961`): parcial = 0, forçar = 0; só roda quando o bit `0x8` acaba de ligar.
+- A pergunta "os braços são animados com o corpo escondido?" fica respondida pelo código: **sim, para o personagem principal** (observado, desde que a porta da linha acima abra: anim nova em `esqueleto+4` bit `0x10`, que `0x4FE720` liga quando uma camada de anim avança). A sonda só confirma.
+- `esqueleto+0x8C` não é escrito por nenhum `mov [reg+0x8C]` no código do esqueleto (`0x4FE000`–`0x506000`); o construtor `0x4FE460` também não o inicia. [hipótese] É o terceiro campo de um sub-objeto em `+0x84` (dono, flags `+0x88`, contagem) escrito por método próprio. Não importa para o jogador, que usa `forçar`.
 - O ator é `*(esqueleto+0)`.
 - Chamada por `0x4606D0` (atualização do ator, [hipótese] virtual: sem chamador direto), `0x461840` (criação do modelo) e `0x4641E0` (visibilidade; chama quando o bit `0x8` acaba de ligar).
 
@@ -274,7 +280,7 @@ Endereços para o `game.exe` de SHA-1 `68CD30DF543A5003809605E7108E17E3594459DA`
 
 ### Em aberto
 
-- O esqueleto é animado com o corpo escondido? Quem escreve `esqueleto+0x8C` (contagem parcial de ossos)?
+- ~~O esqueleto é animado com o corpo escondido?~~ Sim para o personagem principal: ver "Atualização do esqueleto: `0x4FEE80`" (argumento `forçar` = bit `0x20000`). Quem escreve `esqueleto+0x8C` segue aberto, sem efeito no jogador.
 - Qual é o teste exato de `câmera+0x3D4` vtable `+8` para o personagem principal.
 
 ## Sonda proposta (não construída)
@@ -293,7 +299,7 @@ Primeiro só log; as chaves A–D abaixo mudam o jogo e ficam desligadas até al
 - Chaves A/B (uma tecla cada, desligadas por padrão; só depois da #39):
   - A: limpar `0x40` de `DAT_007DA1AC` depois de `0x6214D0`: o corpo aparece em 1ª pessoa?
   - B: forçar o bit `0x4` (e `flags |= 3`) da parte `chr_sherlock_body`: mostra só o corpo?
-  - C: forçar atualização completa do esqueleto (`+0x148` bit `0x20000` ou `+0x14C` bit `0x100`): os braços passam a animar?
+  - C: só se o log mostrar ossos parados em 1ª pessoa (o código diz que o personagem principal já atualiza tudo): forçar `+0x14C` bit `0x100`, que abre a porta de `0x4FEE80` sem anim nova.
   - D: com a lanterna na mão, logar posição da parte `fonar` e das duas mãos: de que lado ela está.
 
 ### O que ela responde
