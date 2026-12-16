@@ -391,8 +391,59 @@ if ((DAT_007DA1AC & 0x40) == 0
 - **Pernas:** sem animação de andar em `fps`. Decisão pendente: tocar a animação de andar do modo `3d`, esconder as pernas ou fazer IK nelas.
 - **Braços:** a IK pode escrever nos ossos (espaço do modelo) entre `0x4FEE80` e o skinning de `0x460E40`. Os ossos já são atualizados a cada quadro.
 - **Em aberto:**
-  - por que a visibilidade e o skinning rodam duas vezes por quadro em 1ª pessoa. [hipótese forte] São as duas passadas do estéreo da 5.2: o `shvr.log` da sessão das 08:04–08:12 (a mais recente, copiado antes da terceira sessão) tem `estereo: quadros=72 passada1=… passada2=…` com o headset ligado, e o estéreo só existe na vista pela cabeça (1ª pessoa), o que bate com "duas em `Game`, uma em `3d`". A pilha da terceira sessão confere. Se for isso, a IK tem de estar nos ossos antes da primeira passada, e o skinning na CPU roda duas vezes por quadro;
-  - a lanterna em `fps`: a parte `fonar` ficou `0x0` nesta sessão, sem lanterna acesa.
+  - ~~por que a visibilidade e o skinning rodam duas vezes por quadro em 1ª pessoa~~ **fechado** na terceira sessão: são as duas passadas do estéreo da 5.2;
+  - a lanterna em `fps`: a parte `fonar` ficou `0x0` nesta sessão e na terceira, sem lanterna acesa. Espera um save com lanterna.
+
+## Terceira sessão Frida: duas passadas, mãos e camadas (2026-12-16)
+
+Mesmo método das anteriores (Frida anexado, build da 5.2 instalado, nada compilado nem instalado). Script só de leitura, no scratchpad. Duas aberturas:
+
+- 08:29: curta, sem estéreo no `shvr.log`;
+- 08:30: com o headset, `estereo: quadros=72 passada1/passada2` de 08:30:27 a 08:30:59.
+
+O usuário jogou em 1ª pessoa, andou, olhou para as mãos, foi para 3ª pessoa e voltou. Sem lanterna.
+
+### Duas chamadas por quadro = estéreo (observado)
+
+- `0x4641E0` e `0x460E40` para o Sherlock no modo `Game`:
+  - sem estéreo (08:29): **uma** vez por quadro (143 em 143 quadros);
+  - com estéreo (08:30): **duas** (288 em 144 quadros).
+- No modo `3d`: uma por quadro, porque o estéreo só existe na vista pela cabeça.
+- Pilha (ACCURATE, só os retornos do `game.exe`):
+  - visibilidade: `0x44667E` (dentro de `RenderContexts`, `0x446540`) → `0x46A2E0` → `0x4641E0`;
+  - skinning: `0x4B4836` → `0x460E40`.
+  - A 1ª e a 2ª chamada do quadro têm a mesma pilha: as duas vêm de dentro do desenho do quadro, uma por passada de `RenderFrame`. O backtrace não passou do `game.exe` (frames sem ponteiro de quadro), então o `shvr.asi` não aparece. O que prova a causa é a contagem: 1× sem estéreo, 2× com estéreo.
+- **Consequência para a IK:**
+  - o skinning (`0x460E40` → `0x47F6E0`, na CPU) roda **dentro** de cada passada de `RenderFrame`, depois da atualização do esqueleto;
+  - escrever os ossos (`+0x154`) no começo de `head::RenderFrame`, antes da primeira passada, vale para os dois olhos, e com a pose do controle mais fresca do quadro;
+  - o skinning do Sherlock roda duas vezes por quadro em estéreo. O custo é de um personagem.
+
+### Mãos e dedos em 1ª pessoa, sem lanterna (observado)
+
+- Posição no espaço do modelo, em pé, parado ou andando (variação de 1–4 mm entre leituras):
+  - `bip01 l hand` (0,002; 0,952; −0,213), `bip01 r hand` (0,019; 0,949; 0,224);
+  - antebraços a 1,205 m de altura.
+- Andando em `Game`, as mãos não se mexem além disso: confirma que o `fps` não toca a animação de andar.
+- Dobra dos dedos, pela mesma medida da tabela "Poses de mão" (polegar … mínimo), oscilando com o idle:
+  - esquerda de [8, 45, 54, 63, 74] a [11, 62, 87, 92, 88];
+  - direita de [8, 45, 53, 63, 74] a [11, 62, 69, 86, 88].
+  - Mão semiaberta, mais aberta que o `stay_2d` q0 da tabela.
+- `bip01 u misc2` e `misc3` **não existem** no esqueleto do ator (67 ossos: os 52 do corpo e `bip01`, 13 do rosto, `root`).
+- A parte `fonar` estava com flags `0x0`, LOD 0, sem ossos ligados (`LOD+0x138` = 0) e sem paleta. [hipótese] O modelo da parte só se liga quando `element_show` a mostra. A posição da lanterna fica para quando houver save com ela.
+
+### Controlador e camadas (observado)
+
+- `ator+0x4C4`: vtable `0x689D8C`, tipo 1 (o `mov eax, 1; ret` de vtable `+4`), **igual em `Game` e em `3d`**. Trocar a câmera para 3ª pessoa não troca o controlador.
+- Nas leituras em `3d` as mãos ficaram na mesma posição do idle. [hipótese] Em `3d` o Sherlock também anda sem animação de andar, e a animação de andar é do gameplay `auto` (P&C, outro controlador), não da câmera `3d`. Falta o usuário confirmar se andou em 3ª pessoa nessa sessão e se viu a animação.
+- Camadas em `Game` e em `3d`, sem mudança durante a sessão:
+  - conjunto `esqueleto+0xC0`: 1 camada, ativa, peso 1, grupo 0;
+  - conjunto `esqueleto+0x150`: 1 camada, ativa, peso 1, grupo 3 (o rosto).
+- Pesos por grupo (`osso+0x1B4`, 5 floats):
+  - todos os ossos do corpo, `bip01` e `root`: `[1,0,0,0,0]`, só o grupo 0;
+  - rosto (`cheek*`, `eye*`): `[0,0,0,1,0]`;
+  - `jaw` e `lips*`: `[1,0,0,1,0]`.
+  - **Não há grupo só de pernas** nos dados do Sherlock. Os grupos 1, 2 e 4 não pesam em osso nenhum.
+- Para a opção C (pernas animadas) por camada, o mod teria de escrever ele mesmo um grupo de pernas na tabela `+0x1B4` das coxas para baixo, e de criar ou reaproveitar uma camada tocando `walk_2d` nesse grupo. Criar camada é RE ainda não feita.
 
 ## Implementação: corpo em 1ª pessoa (`body.cpp`, 2026-12-16)
 
@@ -437,7 +488,7 @@ No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação
 | C. Tocar a anim de andar do `3d` | pôr o animador no estado de andar enquanto o ator se move. Precisa achar o setter de `AC_MOVEMENT` e quem o chama no modo `auto`, ou trocar o controlador (o `switch_gameplay` do Lua refaz o núcleo do jogo, pesado). Variante mais barata, se os dados permitirem: uma camada com `walk_2d` cujo grupo só pesa nas pernas (ver "Camadas de animação") | médio a alto (mais RE) | a anim pode trazer root motion e brigar com o movimento do `fps`; ajustar a velocidade da anim à do ator; os braços passam a balançar com a anim (a IK sobrescreve) |
 | D. IK nas pernas | ciclo de passo procedural (pés plantados, passo pelo deslocamento do ator, IK de 2 ossos coxa/canela, o mesmo código da IK de braço) | alto | parece mecânico se o ciclo for simples |
 
-Decisão do usuário. B e D dependem da ordem `0x4FEE80` → `0x460E40`, que a terceira sessão Frida confere.
+Decisão do usuário. B e D escrevem nos ossos entre a atualização (`0x4FEE80`) e o skinning, que roda dentro de cada passada de `RenderFrame` (terceira sessão). O começo de `head::RenderFrame` serve aos dois olhos.
 
 ### Camadas de animação do esqueleto (observado na assembly de `0x4FEE80` e `0x503270`)
 
@@ -452,7 +503,7 @@ Decisão do usuário. B e D dependem da ordem `0x4FEE80` → `0x460E40`, que a t
 - O peso efetivo no osso é `peso * osso+0x1B4[grupo]`: cada osso tem uma tabela de pesos por grupo (5 floats até `+0x1C8`, [hipótese] pelo tamanho). **O motor já tem máscara por osso.** [hipótese] É ela que deixa as anims de item (`*_fonar`) mexerem só na mão. [hipótese] Os grupos vêm do "Game animation bones map DB" (`.amap`).
 - Flag `0x2` de `0x503270`: extrai o deslocamento da camada (root motion) para `esqueleto+0xC` e zera o da camada. Então as anims de andar podem trazer deslocamento próprio.
 - Esqueleto `+0x8C` continua sendo a contagem parcial de ossos (`0x4FF14B`); a contagem de camadas é `+0x14C`/`+0x1DC`.
-- A sonda lê os dois conjuntos (camadas ativas, peso, grupo) e a tabela `+0x1B4` de cada osso, em `fps` e em `3d`. Isso diz se existe um grupo só de pernas.
+- Lido na terceira sessão Frida (acima): não existe grupo só de pernas; o corpo inteiro está no grupo 0.
 
 ## Sonda proposta (não construída; superada pelas sessões Frida, mantida como histórico)
 
