@@ -121,5 +121,24 @@ int main() {
     Check("frustum justo", got, want, 2);
 
     std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
+    // andar: a base gira com a cabeca, a posicao fica; com o jogo nivelado e o mesmo que a vista
+    float walk[12];
+    Pose yawOnly;
+    YawQuat(0.5f, yawOnly.q);
+    Compose(game, yawOnly, out);
+    for (int i = 0; i < 12; ++i) walk[i] = game[i];
+    TurnBasis(walk, 0.5f);
+    Check("andar vira como a vista", walk, out, 9);
+    Check("andar nao move", walk + 9, game + 9, 3);
+    // com pitch do mouse a inclinacao do jogo fica e so o yaw soma
+    float tilted[12];
+    for (int i = 0; i < 12; ++i) tilted[i] = game[i];
+    const float cp = std::cos(0.4f), sp = std::sin(0.4f);
+    const float tilt[9] = {1, 0, 0, 0, cp, sp, 0, -sp, cp};
+    for (int i = 0; i < 9; ++i) tilted[i] = tilt[i];
+    TurnBasis(tilted, 0.5f);
+    const float back2[3] = {cp * std::sin(0.5f), -sp, cp * std::cos(0.5f)};
+    Check("andar com pitch soma so o yaw", tilted + 6, back2, 3);
+
     return g_failed != 0;
 }

@@ -22,7 +22,7 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 
 ## Orientação do jogador — análise estática
 
-`0x411220` converte o quaternion em controller `+0x3C` na base da câmera (`0x411420`). [hipótese] Esse quaternion é o resultado de um interpolador por chaves (`0x4427D0`), então "corpo segue o yaw" pede escrever na origem dele, não no valor. A origem (mouse) ainda não foi achada.
+`0x411220` converte o quaternion em controller `+0x3C` na base da câmera (`0x411420`). Controller = `*(*(0x7DA290)+0x14)`. A cadeia do mouse e do andar está em “Yaw do corpo”, no fim.
 
 ## Sonda de render
 
@@ -253,3 +253,44 @@ Esperado: imagem menos nítida que a ideal (cada olho sai do backbuffer 1280x102
 - Cerca de 45 s seguidos em estéreo a 72 fps, período médio do headset 13,92 ms, sem `FALHA` nem recusa da camada.
 - Passadas (tempo de CPU): 0,9 a 2,0 ms a primeira, 0,5 a 1,4 ms a segunda.
 - Trocas entre cabeça e painel (telas sem CamSet e conversa) e saída com código 0.
+
+## Yaw do corpo
+
+`W` passa a andar para onde a cabeça olha; o mouse continua girando.
+
+### Análise estática (REA/Ghidra) — observado no código (2026-12-15)
+
+**Mouse**
+
+- `0x413420` soma o movimento (com sensibilidade e inversão) em `*(*(0x7DA290)+8)` `+0x24`/`+0x28`; `0x412F90` consome e zera. No modo `Game`, `0x4110E0` → `0x442240` gira a base do controller (`+0x18`) e o alvo do quaternion.
+- O quaternion em `+0x3C` é a saída de um filtro de suavização do jogo (`0x4427D0`; estágios a partir de `+0x4C`, contagem em `+0x54`). Escrever no valor não persiste.
+- O mouse também chama o método `+0x88` do componente do personagem (`ator+0x4C4`), que nos três controllers é vazio (`0x50FBE0`, `ret 0xC`).
+
+**Andar**
+
+- `0x411220` recebe o controller em EBX, a saída (3x4: direita, cima, trás, posição) em EDI e um ponteiro de tempo na pilha (`ret 4`).
+- Chamadores: três da câmera (`0x4F16D0`, `0x4F2140`, `0x4F3780`) e dois do andar (`0x585520`, retorno `0x585545`; `0x589A70`, retorno `0x589AC0`).
+- `0x589A70` achata a fileira “trás”, vira a frente do corpo (modelo `+0x38`) para ela e só então calcula o passo (`0x5866A0`, direção pelas teclas). [hipótese] `0x585520` faz o mesmo para outro tipo de controller.
+
+### Como funciona
+
+- Hook em `0x411220`: depois do original, se o retorno é um dos dois do andar, a base da saída gira pelo yaw da cabeça (`headmath::TurnBasis`). A câmera não passa por aí, então o yaw não soma duas vezes e não há realimentação.
+- O yaw vale só enquanto a vista segue a cabeça (o do quadro anterior). Fora disso o andar é o do jogo.
+- Chave `[Head] BodyYaw` (1; 0 = corpo como no jogo). A linha `cabeca:` do log ganhou `andar=` (passos do corpo virados no segundo).
+
+### Testado sem headset — observado (2026-12-15)
+
+- `headtest`: a base gira como a vista, a posição não muda, e com pitch do mouse só o yaw soma.
+- Menu (`build/logs/shvr-5.1-yaw-menu.log`): hook `MH_OK`, 72 fps, saída 0.
+- **NÃO testado:** andar em gameplay.
+
+### Roteiro no headset
+
+1. Carregar um save, olhar para a frente, `F10`.
+2. Sem mexer o mouse, virar a cabeça (ou o corpo) uns 90° e apertar `W`: anda para onde olha? Testar `S`, `A`, `D`.
+3. Andar virando a cabeça: o caminho acompanha, sem tranco e sem a vista girar sozinha?
+4. Girar com o mouse e repetir o passo 2.
+5. Abrir o inventário, falar com alguém, voltar a andar: continua certo?
+6. Algo do corpo aparece ou a posição dos olhos muda ao virar a cabeça?
+
+Se algo estranhar, comparar com `BodyYaw=0` em `[Head]` no `shvr.ini`.

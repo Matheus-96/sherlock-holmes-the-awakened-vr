@@ -487,6 +487,27 @@ __declspec(naked) void RenderFrameDetour() {
 }
 
 // 0x4F30E0: camera em EAX, dois argumentos de pilha (tempo, FOV em graus), ret 8.
+// 0x411220 monta o transform da camera a partir do controller: controller em EBX, saida em EDI e
+// um ponteiro de tempo na pilha (ret 4). O original roda primeiro; o mod so ajusta a saida.
+void* ControllerViewOrig = nullptr;
+void __cdecl OnControllerView(float* xf, DWORD ret) { head::ControllerView(xf, ret); }
+__declspec(naked) void ControllerViewDetour() {
+    __asm {
+        push dword ptr [esp + 4]
+        call dword ptr [ControllerViewOrig]
+        pushfd
+        pushad
+        cld
+        push dword ptr [esp + 36]
+        push edi
+        call OnControllerView
+        add esp, 8
+        popad
+        popfd
+        ret 4
+    }
+}
+
 void __cdecl OnBeforeFov(const BYTE* cam, float* fovDeg) { head::BeforeFov(cam, fovDeg); }
 void __cdecl OnAfterFov() { head::AfterFov(); }
 __declspec(naked) void FovDetour() {
@@ -537,6 +558,9 @@ const GameHook kGameHooks[] = {
     {"CamSet", 0x004F35B0,
      {0x83, 0xEC, 0x34, 0x53, 0x8B, 0xD8, 0xD9, 0x83, 0x24, 0x02, 0x00, 0x00, 0x55, 0xD8, 0x1D, 0x08},
      CamSetDetour, &CamSetOrig},
+    {"ControllerView", 0x00411220,
+     {0x8B, 0x54, 0x24, 0x04, 0x83, 0xEC, 0x14, 0x56, 0x8B, 0xCB, 0xE8, 0xD1, 0xFE, 0xFF, 0xFF, 0x8D},
+     ControllerViewDetour, &ControllerViewOrig},
     {"CamApply", 0x004F4DE0,
      {0x51, 0x8D, 0x90, 0x8C, 0x00, 0x00, 0x00, 0xE8, 0xC4, 0xE7, 0xFF, 0xFF, 0x8B, 0x15, 0x98, 0xA2},
      CamApplyDetour, &CamApplyOrig},

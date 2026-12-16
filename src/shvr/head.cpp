@@ -10,12 +10,17 @@ namespace head {
 namespace {
 
 const DWORD kPerFrameCamSet = 0x004F3A1F;  // retorno do CamSet do update por quadro
+// retornos de 0x411220 dentro do andar (0x585520 e 0x589A70): a frente do corpo sai dali
+const DWORD kWalkReturns[] = {0x00585545, 0x00589AC0};
 const int kModeGame = 1, kSourceController = 4;
 const ULONGLONG kEnterMs = 150;  // gameplay estavel por este tempo antes de a vista seguir a cabeca
 const float kDeg = 57.29578f;
 
-bool g_enabled = true, g_stereoIni = true, g_testTwoPasses = false;
+bool g_enabled = true, g_stereoIni = true, g_bodyFollows = true, g_testTwoPasses = false;
 float g_testYaw = 0;  // radianos; diferente de 0 = cabeca falsa, sem headset
+
+// yaw da cabeca para o andar; vale do CamSet de um quadro ate o do seguinte
+float g_bodyYaw = 0;
 
 // quadro em montagem
 BYTE* g_cam = nullptr;  // camera do primeiro CamSet por quadro
@@ -35,6 +40,7 @@ float g_orig[12], g_out[12];
 bool g_haveOut = false;
 
 std::atomic<float> g_gameYawDeg{0}, g_headYawDeg{0};
+std::atomic<long> g_walkTurns{0};
 std::atomic<long> g_applied{0}, g_stereoFrames{0}, g_pass1Us{0}, g_pass2Us{0};
 
 // Por que a camera nao segue a cabeca neste quadro (nullptr = segue).
@@ -88,6 +94,7 @@ void Decide(const BYTE* cam) {
     g_apply = !why;
     g_reason = why;
     g_wide = g_apply && g_head.eyes;
+    g_bodyYaw = g_apply && g_bodyFollows ? headmath::YawOfQuat(g_head.rel.q) : 0;
     if (g_wide) headmath::Cover(g_head.eye[0].tan, g_head.eye[1].tan, &g_coverH, &g_coverV);
 }
 
@@ -176,14 +183,15 @@ void Load(HMODULE self) {
     strcpy_s(dot, path + MAX_PATH - dot, ".ini");
     g_enabled = GetPrivateProfileIntA("Head", "View", 1, path) != 0;
     g_stereoIni = GetPrivateProfileIntA("Head", "Stereo", 1, path) != 0;
+    g_bodyFollows = GetPrivateProfileIntA("Head", "BodyYaw", 1, path) != 0;
     g_testTwoPasses = GetPrivateProfileIntA("Head", "TestTwoPasses", 0, path) != 0;
     // GetPrivateProfileInt nao aceita negativo de forma documentada: le como texto
     char text[16];
     GetPrivateProfileStringA("Head", "TestYawDeg", "0", text, sizeof(text), path);
     const int deg = atoi(text);
     g_testYaw = deg / kDeg;
-    Log("cabeca: View=%d Stereo=%d TestYawDeg=%d TestTwoPasses=%d", g_enabled, g_stereoIni, deg,
-        g_testTwoPasses);
+    Log("cabeca: View=%d Stereo=%d BodyYaw=%d TestYawDeg=%d TestTwoPasses=%d", g_enabled,
+        g_stereoIni, g_bodyFollows, deg, g_testTwoPasses);
 }
 
 const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time) {
@@ -219,6 +227,16 @@ const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time) {
         g_apply = g_wide = false;
         g_reason = "memoria";
         return xf;
+    }
+}
+
+void ControllerView(float* xf, DWORD ret) {
+    if (g_bodyYaw == 0 || (ret != kWalkReturns[0] && ret != kWalkReturns[1])) return;
+    __try {
+        headmath::TurnBasis(xf, g_bodyYaw);
+        ++g_walkTurns;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_bodyYaw = 0;
     }
 }
 
@@ -316,6 +334,7 @@ xr::FrameTag EndFrame() {
     const xr::FrameTag tag = g_tag;
     if (!g_cam) {  // tela 2D, carregamento, menu
         g_eligibleSince = 0;
+        g_bodyYaw = 0;
         g_reason = "sem CamSet";
     }
     static int last = 0;  // 0 painel, 1 mono, 2 estereo
@@ -351,10 +370,12 @@ void LogSecond() {
     const long n = g_applied.exchange(0);
     const long s = g_stereoFrames.exchange(0);
     const long p1 = g_pass1Us.exchange(0), p2 = g_pass2Us.exchange(0);
-    // yawjogo com o mouse parado tem de ficar parado: se andar sozinho, a vista esta realimentando
+    const long walk = g_walkTurns.exchange(0);
+    // yawjogo com o mouse parado tem de ficar parado: se andar sozinho, a vista esta realimentando.
+    // andar = passos do corpo virados pela cabeca
     if (n)
-        Log("cabeca: quadros=%ld yawjogo=%.2f yawcabeca=%.2f", n, g_gameYawDeg.load(),
-            g_headYawDeg.load());
+        Log("cabeca: quadros=%ld yawjogo=%.2f yawcabeca=%.2f andar=%ld", n, g_gameYawDeg.load(),
+            g_headYawDeg.load(), walk);
     if (s) Log("estereo: quadros=%ld passada1=%.2fms passada2=%.2fms", s, p1 / 1000.0 / s, p2 / 1000.0 / s);
 }
 
