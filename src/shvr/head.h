@@ -1,14 +1,29 @@
-// Vista pela cabeca (#38): decide por quadro se a camera segue o headset e troca o transform que o
-// CamSet recebe. Tudo aqui roda na thread do jogo, menos LogSecond().
+// Vista pela cabeca (#38): decide por quadro se a camera segue o headset, troca o transform que o
+// CamSet recebe e desenha o quadro uma vez por olho. Tudo aqui roda na thread do jogo, menos
+// LogSecond().
 #pragma once
 #include <windows.h>
+#include <d3d9.h>
 #include "xr.h"
 
 namespace head {
+// Chamadas ao jogo, com as convencoes dele resolvidas em shvr.cpp.
+struct Engine {
+    bool (*renderFrame)(void* core);
+    void (*camSet)(void* cam, const float* xf, const double* time);
+};
+
 void Load(HMODULE self);  // [Head] do shvr.ini
-// Devolve o transform que o CamSet deve ler: o do jogo ou o composto com a cabeca.
-const float* CamSet(const BYTE* cam, const float* xf, DWORD ret);
-void RenderWorld();                 // o mundo vai ser desenhado neste quadro
+// Devolve o transform que o CamSet deve ler: o do jogo ou o composto com a cabeca. "time" e o
+// argumento de pilha do CamSet.
+const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time);
+// Substitui o RenderFrame do jogo: uma passada, ou uma por olho.
+bool RenderFrame(const Engine& game, void* core);
+// Dentro de 0x4F30E0: alarga o FOV e troca o aspecto enquanto a vista segue a cabeca.
+void BeforeFov(const BYTE* cam, float* fovDeg);
+void AfterFov();
+void AfterProjection(BYTE* cam);    // saida de 0x4F3440: a projecao do olho em desenho
+void RenderWorld();                 // o mundo vai ser desenhado nesta passada
 xr::FrameTag EndFrame();            // no Present: o que a imagem deste quadro e
 void LogSecond();
 }  // namespace head

@@ -89,6 +89,37 @@ int main() {
         Check("borda do FOV do olho", &got, &ndc[e], 1);
     }
 
+    // olho dentro da cabeca virada: o deslocamento lateral acompanha o yaw dela e o do jogo
+    Pose eye;
+    eye.p[0] = 0.032f;
+    Pose quarter;
+    YawQuat(90 * kDeg, quarter.q);
+    quarter.p[1] = 1.6f;
+    const Pose placed = Chain(quarter, eye);
+    const float placedAt[3] = {0, 1.6f, -0.032f};
+    Check("olho dentro da cabeca", placed.p, placedAt, 3);
+    Compose(turned, eye, out);
+    const float eyeAt[3] = {1, 2, 2.968f};  // direita do jogo virado 90 e -Z
+    Check("olho a direita no mundo", out + 9, eyeAt, 3);
+
+    // o frustum alargado (formula de 0x4F30E0: cotH = 1/tan(fov/2), cotV = cotH * aspecto, com
+    // aspecto = largura/altura do video) contem as quatro bordas dos dois olhos
+    const float eyes[2][4] = {
+        {std::tan(-49 * kDeg), std::tan(45 * kDeg), std::tan(48 * kDeg), std::tan(-50 * kDeg)},
+        {std::tan(-45 * kDeg), std::tan(49 * kDeg), std::tan(48 * kDeg), std::tan(-50 * kDeg)}};
+    float coverH, coverV;
+    Cover(eyes[0], eyes[1], &coverH, &coverV);
+    const float fovDeg = 2 * std::atan(coverH) / kDeg;
+    const float cotH = 1 / std::tan(fovDeg * kDeg / 2), cotV = cotH * (coverH / coverV);
+    for (const float* e : eyes)
+        for (int i = 0; i < 4; ++i)
+            if (std::fabs(e[i]) * (i < 2 ? cotH : cotV) > 1.0001f) {
+                std::printf("FALHOU borda %d fora do frustum\n", i);
+                ++g_failed;
+            }
+    const float want[2] = {std::tan(49 * kDeg), std::tan(50 * kDeg)}, got[2] = {coverH, coverV};
+    Check("frustum justo", got, want, 2);
+
     std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
     return g_failed != 0;
 }

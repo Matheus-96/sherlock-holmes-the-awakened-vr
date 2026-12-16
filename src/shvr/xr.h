@@ -5,20 +5,28 @@
 #include "headmath.h"
 
 namespace xr {
-// Cabeca: "local" no espaco LOCAL do OpenXR (vai na camada), "rel" relativa ao recentrar (camera).
+// "local" no espaco LOCAL do OpenXR (vai na camada), "rel" relativa ao recentrar (camera).
+struct Eye {
+    headmath::Pose local, rel;
+    float tan[4] = {};  // tangentes do FOV: esquerda, direita, cima, baixo (sinais do XrFovf)
+};
 struct Head {
     headmath::Pose local, rel;
+    Eye eye[2];
+    bool eyes = false;  // o runtime devolveu os dois olhos
 };
 // O que a imagem de um quadro e; viaja com a textura ate o xrEndFrame.
 struct FrameTag {
-    bool head = false;       // desenhada com a cabeca: camada de projecao; senao, painel
-    headmath::Pose pose;     // pose usada no desenho (LOCAL)
-    float tanH = 0, tanV = 0;  // meia tangente do FOV do jogo
+    bool head = false;    // desenhada com a cabeca: camada de projecao; senao, painel
+    bool stereo = false;  // olho esquerdo na metade esquerda da textura, direito na direita
+    Eye eye[2];           // pose e FOV usados no desenho de cada olho (mono: iguais)
 };
 void Load(HMODULE self);               // le shvr.ini (ao lado do .asi); nao inicializa nada
 IDirect3D9* Create9(UINT sdk);         // IDirect3D9 sobre 9On12, ou nullptr = usar o D3D9 comum
 void OnPresent(IDirect3DDevice9* dev, const FrameTag& tag);  // antes do Present real
 bool GetHead(Head* out);               // ultima pose publicada pela thread XR, sem bloquear no OpenXR
+bool CaptureLeft(IDirect3DDevice9* dev);  // entre as passadas: backbuffer -> olho esquerdo
+void RequestDump();                    // [XR] DumpEyes=1: grava os dois olhos do proximo quadro em BMP
 void ReleaseDevice();                  // solta o que prende o device D3D9 (antes de CreateDevice/Reset)
 void Shutdown();                       // encerra a sessao e a instancia OpenXR
 }  // namespace xr
