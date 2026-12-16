@@ -1,5 +1,6 @@
 // Tela de cinema (#20, #21): D3D9 -> D3D9On12 -> D3D12 -> OpenXR (VDXR 32-bit). Adaptada do coc-vr.
-// So o caminho mono: o backbuffer vai para um painel (cilindro ou quad). Dois caminhos de copia:
+// A textura entregue tem o dobro da largura do backbuffer: olho esquerdo na metade esquerda, direito
+// na direita (#38). Painel e vista mono usam so a metade esquerda. Dois caminhos de copia:
 // direto (Decouple=0): a thread do jogo copia para o swapchain, como na 4.1; separado (Decouple=1):
 // a thread do jogo so copia para uma textura D3D12 nossa e a thread XR leva dela para o swapchain.
 #include "xr.h"
@@ -23,8 +24,10 @@ namespace xr {
 namespace {
 
 int g_mode = 2, g_testColor = 0, g_recenterKey = VK_F10, g_curveKey = VK_F7, g_pathKey = VK_F8;
-int g_refresh = 72, g_roundtrip = 1;
+int g_refresh = 72, g_roundtrip = 1, g_dumpEyes = 0;
+std::atomic<bool> g_dump{false};
 float g_quadW = 2.4f, g_quadDist = 2.0f;
+char g_dir[MAX_PATH] = "";  // pasta do .asi, com a barra
 std::atomic<bool> g_decouple{true}, g_curved{true};  // alternados em jogo pela thread XR
 bool g_cylExt = false;
 
@@ -404,6 +407,44 @@ bool PlaceScreen(XrTime t, XrPosef* quad, XrPosef* axis) {
     return true;
 }
 
+// Onde cada olho fica dentro da cabeca e o FOV dele.
+void LocateEyes(XrTime t, float refYaw, const float* refPos, Head* h) {
+    XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+    li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    li.displayTime = t;
+    li.space = g_view;
+    XrViewState state{XR_TYPE_VIEW_STATE};
+    XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    uint32_t n = 0;
+    const XrViewStateFlags need = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateViews(g_sess, &li, &state, 2, &n, views)) || n != 2 ||
+        (state.viewStateFlags & need) != need)
+        return;
+    for (int i = 0; i < 2; ++i) {
+        const XrQuaternionf& q = views[i].pose.orientation;
+        const XrVector3f& p = views[i].pose.position;
+        const headmath::Pose inHead{{q.x, q.y, q.z, q.w}, {p.x, p.y, p.z}};
+        const XrFovf& f = views[i].fov;
+        Eye& e = h->eye[i];
+        e.local = headmath::Chain(h->local, inHead);
+        e.rel = headmath::Relative(e.local, refYaw, refPos);
+        e.tan[0] = std::tan(f.angleLeft);
+        e.tan[1] = std::tan(f.angleRight);
+        e.tan[2] = std::tan(f.angleUp);
+        e.tan[3] = std::tan(f.angleDown);
+    }
+    h->eyes = true;
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        for (int i = 0; i < 2; ++i)
+            Log("xr: olho %d em (%.4f %.4f %.4f) da cabeca, fov L%.1f R%.1f U%.1f D%.1f", i,
+                views[i].pose.position.x, views[i].pose.position.y, views[i].pose.position.z,
+                views[i].fov.angleLeft * 57.2958f, views[i].fov.angleRight * 57.2958f,
+                views[i].fov.angleUp * 57.2958f, views[i].fov.angleDown * 57.2958f);
+    }
+}
+
 // Publica a cabeca prevista para o proximo quadro do jogo. A referencia (yaw e posicao) so muda no
 // recentrar; entrar no painel nao mexe nela.
 void PublishHead(XrTime t, float* refYaw, float* refPos, bool* haveRef) {
@@ -422,7 +463,10 @@ void PublishHead(XrTime t, float* refYaw, float* refPos, bool* haveRef) {
             *haveRef = true;
             Log("xr: cabeca centrada em (%.2f %.2f %.2f), yaw %.1f graus", p.x, p.y, p.z, *refYaw * 57.2958f);
         }
-        if (*haveRef) h.rel = headmath::Relative(h.local, *refYaw, refPos);
+        if (*haveRef) {
+            h.rel = headmath::Relative(h.local, *refYaw, refPos);
+            LocateEyes(t, *refYaw, refPos, &h);
+        }
     }
     EnterCriticalSection(&g_poseLock);
     g_head = h;
@@ -498,16 +542,20 @@ DWORD WINAPI XrThread(void*) {
         // ao voltar ao painel, ele vai para a frente de onde a cabeca estiver olhando
         if (wasHead && !head) placed = false;
         wasHead = head;
+        // cada metade do swapchain tem o tamanho do backbuffer
+        const int eyeW = static_cast<int>(g_chainW / 2), eyeH = static_cast<int>(g_chainH);
         if (fs.shouldRender && g_imageReady && head) {
-            // mono: os dois olhos recebem a mesma imagem, com a pose e o FOV usados no desenho
-            const headmath::Pose& p = g_chainTag.pose;
-            const float h = std::atan(g_chainTag.tanH), v = std::atan(g_chainTag.tanV);
-            for (XrCompositionLayerProjectionView& view : views) {
+            // cada olho vai com a pose e o FOV usados no desenho dele
+            for (int i = 0; i < 2; ++i) {
+                XrCompositionLayerProjectionView& view = views[i];
+                const Eye& e = g_chainTag.eye[i];
+                const headmath::Pose& p = e.local;
                 view = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
                 view.pose = {{p.q[0], p.q[1], p.q[2], p.q[3]}, {p.p[0], p.p[1], p.p[2]}};
-                view.fov = {-h, h, v, -v};
+                view.fov = {std::atan(e.tan[0]), std::atan(e.tan[1]), std::atan(e.tan[2]),
+                            std::atan(e.tan[3])};
                 view.subImage.swapchain = g_chain;
-                view.subImage.imageRect = {{0, 0}, {static_cast<int>(g_chainW), static_cast<int>(g_chainH)}};
+                view.subImage.imageRect = {{g_chainTag.stereo ? i * eyeW : 0, 0}, {eyeW, eyeH}};
             }
             proj.space = g_local;
             proj.viewCount = 2;
@@ -519,7 +567,7 @@ DWORD WINAPI XrThread(void*) {
         } else if (fs.shouldRender && g_imageReady) {
             if (!placed) placed = PlaceScreen(fs.predictedDisplayTime, &pose, &axis);
             if (placed) {
-                const XrRect2Di rect{{0, 0}, {static_cast<int>(g_chainW), static_cast<int>(g_chainH)}};
+                const XrRect2Di rect{{0, 0}, {eyeW, eyeH}};
                 if (g_curved && g_cylExt) {
                     cyl.space = g_local;
                     cyl.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -528,7 +576,7 @@ DWORD WINAPI XrThread(void*) {
                     cyl.pose = axis;
                     cyl.radius = g_quadDist;
                     cyl.centralAngle = 2 * std::atan(g_quadW / (2 * g_quadDist));
-                    cyl.aspectRatio = static_cast<float>(g_chainW) / g_chainH;
+                    cyl.aspectRatio = static_cast<float>(eyeW) / eyeH;
                     layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&cyl);
                 } else {
                     quad.space = g_local;
@@ -536,7 +584,7 @@ DWORD WINAPI XrThread(void*) {
                     quad.subImage.swapchain = g_chain;
                     quad.subImage.imageRect = rect;
                     quad.pose = pose;
-                    quad.size = {g_quadW, g_quadW * g_chainH / g_chainW};
+                    quad.size = {g_quadW, g_quadW * eyeH / eyeW};
                     layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad);
                 }
                 end.layerCount = 1;
@@ -666,11 +714,12 @@ bool BindDevice(IDirect3DDevice9* dev) {
 bool EnsureStage(const D3DSURFACE_DESC& back) {
     if (g_stage) return true;
     // O backbuffer e X8R8G8B8; o estagio e A8R8G8B8 para casar com o swapchain B8G8R8A8.
-    HRESULT hr = g_owner->CreateTexture(back.Width, back.Height, 1, D3DUSAGE_RENDERTARGET,
+    // Largura dobrada sempre: trocar entre painel e estereo nao recria o swapchain.
+    HRESULT hr = g_owner->CreateTexture(back.Width * 2, back.Height, 1, D3DUSAGE_RENDERTARGET,
                                         D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_stage, nullptr);
     if (FAILED(hr)) return Fail("textura de estagio", hr);
     g_stage->GetSurfaceLevel(0, &g_stageSurf);
-    Log("xr: estagio %ux%u (backbuffer fmt=%d msaa=%d)", back.Width, back.Height, back.Format,
+    Log("xr: estagio %ux%u (backbuffer fmt=%d msaa=%d)", back.Width * 2, back.Height, back.Format,
         back.MultiSampleType);
     return true;
 }
@@ -698,28 +747,73 @@ bool EnsureInter(D3D12_RESOURCE_DESC d) {
     return true;
 }
 
-// backbuffer -> estagio -> desembrulha -> copia (swapchain ou textura nossa) -> devolve ao D3D9On12
-void Deliver(bool decouple, const FrameTag& tag) {
-    Timer t;
+// Copia o backbuffer para uma metade do estagio (criado na primeira vez).
+bool StageHalf(int eye) {
     IDirect3DSurface9* back = nullptr;
     HRESULT hr = g_owner->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
-    if (FAILED(hr)) {
-        Fail("GetBackBuffer", hr);
-        return;
-    }
+    if (FAILED(hr)) return Fail("GetBackBuffer", hr);
     D3DSURFACE_DESC desc;
     back->GetDesc(&desc);
     if (!EnsureStage(desc)) {
         back->Release();
-        return;
+        return false;
     }
-    hr = g_testColor ? g_owner->ColorFill(g_stageSurf, nullptr, D3DCOLOR_XRGB(230, 120, 0))
-                     : g_owner->StretchRect(back, nullptr, g_stageSurf, nullptr, D3DTEXF_NONE);
+    const LONG w = static_cast<LONG>(desc.Width), x = eye ? w : 0;
+    const RECT half{x, 0, x + w, static_cast<LONG>(desc.Height)};
+    hr = g_testColor ? g_owner->ColorFill(g_stageSurf, &half, D3DCOLOR_XRGB(230, 120, 0))
+                     : g_owner->StretchRect(back, nullptr, g_stageSurf, &half, D3DTEXF_NONE);
     back->Release();
+    if (FAILED(hr)) return Fail(g_testColor ? "ColorFill" : "StretchRect", hr);
+    return true;
+}
+
+// Diagnostico ([XR] DumpEyes=1): o estagio inteiro num BMP ao lado do .asi.
+void Dump(const FrameTag& tag) {
+    D3DSURFACE_DESC d;
+    g_stageSurf->GetDesc(&d);
+    IDirect3DSurface9* mem = nullptr;
+    HRESULT hr = g_owner->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &mem,
+                                                      nullptr);
+    D3DLOCKED_RECT lock;
+    if (SUCCEEDED(hr)) hr = g_owner->GetRenderTargetData(g_stageSurf, mem);
+    if (SUCCEEDED(hr)) hr = mem->LockRect(&lock, nullptr, D3DLOCK_READONLY);
     if (FAILED(hr)) {
-        Fail(g_testColor ? "ColorFill" : "StretchRect", hr);
+        Log("xr: dump falhou -> 0x%08lx", hr);
+        if (mem) mem->Release();
         return;
     }
+    static int n = 0;
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%sshvr-olhos-%d.bmp", g_dir, ++n);
+    FILE* f = fopen(path, "wb");
+    if (f) {
+        BITMAPFILEHEADER fh{};
+        BITMAPINFOHEADER ih{};
+        ih.biSize = sizeof(ih);
+        ih.biWidth = d.Width;
+        ih.biHeight = -static_cast<LONG>(d.Height);  // de cima para baixo
+        ih.biPlanes = 1;
+        ih.biBitCount = 32;
+        fh.bfType = 0x4D42;
+        fh.bfOffBits = sizeof(fh) + sizeof(ih);
+        fh.bfSize = fh.bfOffBits + d.Width * d.Height * 4;
+        fwrite(&fh, sizeof(fh), 1, f);
+        fwrite(&ih, sizeof(ih), 1, f);
+        for (UINT y = 0; y < d.Height; ++y)
+            fwrite(static_cast<const BYTE*>(lock.pBits) + y * lock.Pitch, 4, d.Width, f);
+        fclose(f);
+        Log("xr: dump %s (estereo=%d cabeca=%d)", path, tag.stereo, tag.head);
+    }
+    mem->UnlockRect();
+    mem->Release();
+}
+
+// backbuffer -> estagio -> desembrulha -> copia (swapchain ou textura nossa) -> devolve ao D3D9On12
+void Deliver(bool decouple, const FrameTag& tag) {
+    Timer t;
+    if (!StageHalf(tag.stereo ? 1 : 0)) return;
+    HRESULT hr = S_OK;
+    if (g_dumpEyes && g_dump.exchange(false)) Dump(tag);
     g_gameStats.Add(kStretch, t.Lap());
     if (g_mode == 1 && !g_roundtrip) return;  // diagnostico: 9On12 sem o nosso unwrap/return
     ComPtr<ID3D12Resource> res;
@@ -793,6 +887,9 @@ void Load(HMODULE self) {
     g_decouple = GetPrivateProfileIntA("XR", "Decouple", 1, path) != 0;
     g_refresh = GetPrivateProfileIntA("XR", "RefreshRate", 72, path);
     g_roundtrip = GetPrivateProfileIntA("XR", "Roundtrip", 1, path);
+    g_dumpEyes = GetPrivateProfileIntA("XR", "DumpEyes", 0, path);
+    strcpy_s(g_dir, path);
+    if (char* slash = strrchr(g_dir, '\\')) slash[1] = 0;
     Log("xr: Mode=%d TestColor=%d tela %.2f m a %.2f m Curved=%d Decouple=%d RefreshRate=%d Roundtrip=%d",
         g_mode, g_testColor, g_quadW, g_quadDist, g_curved.load(), g_decouple.load(), g_refresh,
         g_roundtrip);
@@ -827,9 +924,17 @@ bool GetHead(Head* out) {
     return !g_headBroken && at && GetTickCount64() - at < 500;  // thread XR parada = sem cabeca
 }
 
+bool Active(IDirect3DDevice9* dev) {
+    if (!g_dev || g_failed || (g_mode == 2 && !g_sessRunning)) return false;
+    return dev == g_owner || BindDevice(dev);
+}
+
+bool CaptureLeft(IDirect3DDevice9* dev) { return Active(dev) && StageHalf(0); }
+
+void RequestDump() { g_dump = true; }
+
 void OnPresent(IDirect3DDevice9* dev, const FrameTag& tag) {
-    if (!g_dev || g_failed || (g_mode == 2 && !g_sessRunning)) return;
-    if (dev != g_owner && !BindDevice(dev)) return;
+    if (!Active(dev)) return;
     // as janelas de tempo nao misturam os dois caminhos
     static bool was = false;
     const bool decouple = g_decouple;

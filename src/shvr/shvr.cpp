@@ -329,6 +329,7 @@ DWORD WINAPI MarkThread(void*) {
         if (now && !down) {
             Log("MARK %d", ++n);
             probe::Request();  // traco do que esta na tela agora (#38)
+            xr::RequestDump();
         }
         down = now;
     }
@@ -379,9 +380,11 @@ void __cdecl OnCamSet(Regs* r) {
     probe::CamSet(reinterpret_cast<const BYTE*>(r->eax), r->ret);
     if (r->ret == 0x004F3A1F) WatchCamera(reinterpret_cast<const BYTE*>(r->eax));
     SeeCamera(reinterpret_cast<const void*>(r->eax), "CamSet", reinterpret_cast<const void*>(r->ret));
-    // o popad do detour leva este EDX para o CamSet, que le o transform uma vez so (0x4F35D2)
-    r->edx = reinterpret_cast<DWORD>(head::CamSet(reinterpret_cast<const BYTE*>(r->eax),
-                                                  reinterpret_cast<const float*>(r->edx), r->ret));
+    // o popad do detour leva este EDX para o CamSet, que le o transform uma vez so (0x4F35D2).
+    // Acima do retorno esta o argumento de pilha: um ponteiro para o tempo do quadro.
+    r->edx = reinterpret_cast<DWORD>(
+        head::CamSet(reinterpret_cast<BYTE*>(r->eax), reinterpret_cast<const float*>(r->edx), r->ret,
+                     reinterpret_cast<const double*>((&r->ret)[1])));
 }
 void __cdecl OnCamApply(const Regs* r) {
     Count(kCamApply);
@@ -394,7 +397,6 @@ void __cdecl OnRenderScene(const Regs* r) {
 // Funcoes do caminho de render (#38): so registram a chamada.
 #define EVENT_HANDLER(name) \
     void __cdecl On##name(const Regs* r) { probe::Event(#name, r->eax, r->ret); }
-EVENT_HANDLER(RenderFrame)
 EVENT_HANDLER(RenderReflect)
 EVENT_HANDLER(RenderContexts)
 EVENT_HANDLER(RenderShadow)
@@ -425,13 +427,103 @@ EVENT_HANDLER(EndAndPresent)
 GAME_DETOUR(CamSet, OnCamSet)
 GAME_DETOUR(CamApply, OnCamApply)
 GAME_DETOUR(RenderScene, OnRenderScene)
-GAME_DETOUR(RenderFrame, OnRenderFrame)
 GAME_DETOUR(RenderReflect, OnRenderReflect)
 GAME_DETOUR(RenderContexts, OnRenderContexts)
 GAME_DETOUR(RenderShadow, OnRenderShadow)
 GAME_DETOUR(RenderWorld, OnRenderWorld)
 GAME_DETOUR(RenderFlush, OnRenderFlush)
 GAME_DETOUR(EndAndPresent, OnEndAndPresent)
+
+// ---------------------------------------------------------------- estereo (#38)
+// Chamadas ao jogo com as convencoes dele: RenderFrame recebe o RenderCore em EAX; CamSet recebe a
+// camera em EAX, o transform em EDX e um ponteiro de tempo na pilha (ret 4).
+void* RenderFrameOrig = nullptr;
+void* FovOrig = nullptr;
+void* ProjectionOrig = nullptr;
+
+__declspec(noinline) bool CallRenderFrame(void* core) {
+    unsigned char ok = 0;
+    __asm {
+        mov eax, core
+        call dword ptr [RenderFrameOrig]
+        mov ok, al
+    }
+    return ok != 0;
+}
+
+__declspec(noinline) void CallCamSet(void* cam, const float* xf, const double* time) {
+    __asm {
+        mov ecx, time
+        push ecx
+        mov eax, cam
+        mov edx, xf
+        call dword ptr [CamSetOrig]
+    }
+}
+
+const head::Engine kEngine = {CallRenderFrame, CallCamSet};
+
+int __cdecl OnRenderFrame(void* core) {
+    probe::Event("RenderFrame", reinterpret_cast<DWORD>(core), 0);
+    return head::RenderFrame(kEngine, core);
+}
+
+// RenderFrame nao tem argumentos de pilha e o chamador ignora os demais registradores volateis.
+__declspec(naked) void RenderFrameDetour() {
+    __asm {
+        push ebx
+        push esi
+        push edi
+        push ebp
+        push eax
+        call OnRenderFrame
+        add esp, 4
+        pop ebp
+        pop edi
+        pop esi
+        pop ebx
+        ret
+    }
+}
+
+// 0x4F30E0: camera em EAX, dois argumentos de pilha (tempo, FOV em graus), ret 8.
+void __cdecl OnBeforeFov(const BYTE* cam, float* fovDeg) { head::BeforeFov(cam, fovDeg); }
+void __cdecl OnAfterFov() { head::AfterFov(); }
+__declspec(naked) void FovDetour() {
+    __asm {
+        push ebp
+        mov ebp, esp
+        pushad
+        lea ecx, [ebp + 12]
+        push ecx
+        push eax
+        call OnBeforeFov
+        add esp, 8
+        popad
+        push dword ptr [ebp + 12]
+        push dword ptr [ebp + 8]
+        call dword ptr [FovOrig]
+        pushad
+        call OnAfterFov
+        popad
+        pop ebp
+        ret 8
+    }
+}
+
+// 0x4F3440: camera em EBX, sem argumentos de pilha.
+void __cdecl OnProjection(BYTE* cam) { head::AfterProjection(cam); }
+__declspec(naked) void ProjectionDetour() {
+    __asm {
+        call dword ptr [ProjectionOrig]
+        pushad
+        push ebx
+        call OnProjection
+        add esp, 4
+        popad
+        ret
+    }
+}
 
 struct GameHook {
     const char* name;
@@ -451,6 +543,12 @@ const GameHook kGameHooks[] = {
     {"RenderScene", 0x004AC3B0,
      {0x81, 0xEC, 0x94, 0x00, 0x00, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF0, 0x83, 0x7E, 0x0C, 0x00, 0x57},
      RenderSceneDetour, &RenderSceneOrig},
+    {"SetFov", 0x004F30E0,
+     {0xD9, 0x44, 0x24, 0x08, 0x53, 0xD8, 0x1D, 0x08, 0x5F, 0x69, 0x00, 0x8B, 0xD8, 0xDF, 0xE0, 0xF6},
+     FovDetour, &FovOrig},
+    {"SetProjection", 0x004F3440,
+     {0x8B, 0x83, 0x1C, 0x02, 0x00, 0x00, 0x83, 0xEC, 0x40, 0x83, 0xE8, 0x01, 0x56, 0x57, 0x74, 0x20},
+     ProjectionDetour, &ProjectionOrig},
     {"RenderFrame", 0x00447F80,
      {0x53, 0x56, 0x57, 0x8B, 0x3D, 0x98, 0xA2, 0x7D, 0x00, 0x81, 0xC7, 0x10, 0x01, 0x00, 0x00, 0x83},
      RenderFrameDetour, &RenderFrameOrig},
@@ -731,7 +829,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     InitializeCriticalSection(&g_sampleLock);
     QueryPerformanceFrequency(&g_qpcFreq);
     OpenLog(self);
-    Log("shvr: plugin carregado (#38 cabeca mono)");
+    Log("shvr: plugin carregado (#38 estereo)");
     xr::Load(self);
     head::Load(self);
     LoadVideoIni(self, &g_fpsLimit);

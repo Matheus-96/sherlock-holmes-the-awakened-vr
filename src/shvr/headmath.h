@@ -70,6 +70,27 @@ inline void Compose(const float game[12], const Pose& rel, float out[12]) {
     for (int i = 0; i < 12; ++i) out[i] = m[i];
 }
 
+// Pose "child" expressa dentro de "parent" (olho dentro da cabeca).
+inline Pose Chain(const Pose& parent, const Pose& child) {
+    Pose out;
+    Mul(parent.q, child.q, out.q);
+    Rotate(parent.q, child.p, out.p);
+    for (int i = 0; i < 3; ++i) out.p[i] += parent.p[i];
+    return out;
+}
+
+// Meias tangentes do frustum simetrico que contem os dois olhos (esquerda, direita, cima, baixo,
+// com os sinais do XrFovf). Serve ao culling: a projecao de cada olho e a dele.
+inline void Cover(const float left[4], const float right[4], float* tanH, float* tanV) {
+    const float* eyes[2] = {left, right};
+    *tanH = *tanV = 0;
+    for (const float* e : eyes)
+        for (int i = 0; i < 4; ++i) {
+            float* side = i < 2 ? tanH : tanV;
+            if (std::fabs(e[i]) > *side) *side = std::fabs(e[i]);
+        }
+}
+
 // Projecao assimetrica de um olho sobre a do jogo (D3D, vetor-linha, mao direita: _34 = -1). As
 // quatro tangentes seguem o XrFovf: esquerda e baixo sao negativas. Near e far ficam os do jogo.
 inline void EyeProjection(float m[16], float tanLeft, float tanRight, float tanUp, float tanDown) {

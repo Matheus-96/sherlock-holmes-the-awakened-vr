@@ -207,3 +207,49 @@ O `StretchRect` do backbuffer visto entre o `Present` e o CamSet é o de `xr.cpp
 Observado: a cópia do começo do quadro é do mod. **Não verificado:** leitura cruzada entre os olhos. Com duas passadas, vaza tudo o que o jogo amostrar antes de ser produzido naquela passada: a cópia da cena dentro de RenderWorld e os alvos do pós-processo são refeitos ali, mas RenderReflect e RenderScene rodam antes. Nenhuma sessão até aqui teve água, vidro ou espelho ativo; incluir uma área assim no roteiro do estéreo no headset. A sonda foi removida.
 
 A sessão em gameplay desta rodada (`build/logs/shvr-5.1-estereo-jogo.log`) não mostrou outra novidade: as telas 2D e a 3ª pessoa foram para o painel e voltaram para a cabeça.
+
+## Estéreo
+
+### Análise estática (REA/Ghidra) — observado no código (2026-12-15)
+
+- RenderFrame não tem argumentos de pilha (`RenderCore*` em EAX, `ret`); o laço principal ignora o retorno.
+- CamSet termina em `ret 4`: o argumento de pilha é um ponteiro para o tempo do quadro, usado por `0x4F3440` só com `+0x21C` = 1.
+- `0x4F30E0`: câmera em EAX, argumentos (tempo, FOV em graus), `ret 8`. `+0x84` = cot(FOV/2) e `+0x88` = `+0x84` × aspecto (`*0x7DA298` `+0x14`/`+0x18`, ou 1,25 com `0x7D3DB4` ligado).
+- `0x40A9E0(-1)` copia os deltas de `+0x28`, `+0xB8` e `+0x158` do relógio (`*0x7DA268`).
+
+### Como funciona
+
+- Hook em RenderFrame: CamSet do olho esquerdo → RenderFrame → `EndScene` → cópia para a metade esquerda de uma textura 2W×H → deltas do relógio em zero → CamSet do olho direito → RenderFrame → `Present` do jogo (cópia para a metade direita).
+- Projeção do olho escrita em `+0x19C` na saída de `0x4F3440`. Depois do desenho a câmera volta ao centro da cabeça com o FOV do jogo.
+- FOV e aspecto do frustum alargados dentro de `0x4F30E0` para cobrir os dois olhos.
+- Painel e mono usam a metade esquerda. Chaves: `[Head] Stereo` (1; 0 = mono), `[XR] DumpEyes` (0; 1 = o `F11` grava os dois olhos em BMP). Só para teste: `[Head] TestTwoPasses`.
+
+### Testado sem headset — observado (2026-12-15)
+
+- `headtest`: composição do olho e frustum contendo as bordas dos dois olhos.
+- Menu (`Mode=1`, `TestTwoPasses=1`): hooks `MH_OK`, as duas metades completas (com texto e cursor), 72 fps, saída pelo fechamento da janela.
+- Gameplay (`Mode=1`, `TestYawDeg=30`, save carregado por mouse sintético): passadas de 0,5 a 2,7 ms cada, imagem no monitor sem defeito visível (`build/logs/shvr-5.1-estereo-tela-agente.log`).
+- Sem realimentação da vista: depois de entrar em gameplay, `rot=` e `yawjogo` ficaram parados por 13 s (22:45:52 a 22:46:05) com o estéreo ativo. Depois variaram, inclusive em pitch; [hipótese] mouse.
+- **NÃO verificado:** a diferença entre os olhos em gameplay (nenhum BMP tirado lá), água/vidro/espelho, partículas na segunda passada, headset.
+
+### Roteiro no headset
+
+1. Carregar um save, olhar para a frente, `F10`. **Sem tocar no mouse por 10 s:** a vista gira sozinha? Se girar, sair e relatar.
+2. Olhar em volta. Há profundidade? Escala e distâncias parecem certas? Fechar um olho de cada vez: falta algo em um deles?
+3. Olhar para as bordas e girar a cabeça: algum objeto some ou aparece de repente?
+4. Lareira, lâmpadas e personagens: animação ou partículas em velocidade normal?
+5. Água, vidro ou espelho, se houver: os dois olhos mostram reflexo coerente?
+6. Inventário, pausa, documento e conversa: vão para o painel, com largura normal, e voltam?
+7. Engasgos? Sair pelo menu.
+8. Se algo estranhar, repetir com `Stereo=0` em `[Head]` no `shvr.ini` e comparar.
+
+Esperado: imagem menos nítida que a ideal (cada olho sai do backbuffer 1280x1024) e texto 2D sem profundidade.
+
+### Sessão no headset — observado (2026-12-15, ~80 s)
+
+`build/logs/shvr-5.1-estereo-headset.log` (local). [relato] "Funcionou tudo bem." Os itens do roteiro não foram respondidos um a um.
+
+- Olhos a 63 mm; FOV esquerdo L-49 R45 U48 D-50, direito espelhado; frustum alargado 98° × 100°.
+- Cerca de 45 s seguidos em estéreo a 72 fps, período médio do headset 13,92 ms, sem `FALHA` nem recusa da camada.
+- Passadas (tempo de CPU): 0,9 a 2,0 ms a primeira, 0,5 a 1,4 ms a segunda.
+- Trocas entre cabeça e painel (telas sem CamSet e conversa) e saída com código 0.
