@@ -27,7 +27,7 @@ bool g_injectWithoutFocus = true;
 bool g_interact = true;        // [Hands] Interact
 float g_slack = 0.25f;         // [Hands] ReachSlackCm
 int g_point = 0;               // [Hands] Point: 0 = zona+0x174, 1 = zona+0x188
-float g_testHand = 0, g_testHandDown = 0.3f;  // [Hands] TestHandCm / TestHandDownCm (sem headset)
+float g_testHand = 0, g_testHandDown = 0;  // [Hands] TestHandCm / TestHandDownCm (sem headset)
 bool g_handLog = true;         // [Debug] HandLog
 
 int IniInt(const char* sec, const char* key, int def) { return GetPrivateProfileIntA(sec, key, def, g_iniPath); }
@@ -317,7 +317,17 @@ void Calibrate(long dxThisRead) {
     if (std::labs(g_calDx) >= 100 && std::fabs(g_calYaw) >= 2) {
         const float measured = g_calDx / -g_calYaw;
         const bool use = g_autoCalibrate && std::fabs(measured) > 0.2f && std::fabs(measured) < 500;
-        if (use) g_countsPerDeg = 0.7f * g_countsPerDeg + 0.3f * measured;
+        if (use) {
+            g_countsPerDeg = 0.7f * g_countsPerDeg + 0.3f * measured;
+            // guarda no ini (no maximo a cada 10 s): a proxima abertura do jogo ja comeca calibrada
+            static ULONGLONG saved = 0;
+            if (now - saved >= 10000) {
+                saved = now;
+                char t[32];
+                snprintf(t, sizeof(t), "%.2f", g_countsPerDeg);
+                WritePrivateProfileStringA("Controls", "CountsPerDeg", t, g_iniPath);
+            }
+        }
         Log("giro: dx=%ld yaw=%.1f graus -> %.2f contagens/grau (em uso %.2f%s)", g_calDx, g_calYaw, measured,
             g_countsPerDeg, use ? ", ajustado" : "");
     }
@@ -348,24 +358,22 @@ bool HandWorld(float out[3]) {
     g_handOk = false;
     float xf[12];
     if (!head::GameView(xf)) return false;
-    float rel[3];
     xr::Head h;
-    xr::GetHead(&h);
-    if (h.hand[PrimaryHand()].valid) {
-        memcpy(rel, h.hand[PrimaryHand()].rel.p, sizeof(rel));
+    const bool head = xr::GetHead(&h);  // thread XR parada = mao velha: nao vale
+    if (head && h.hand[PrimaryHand()].valid) {
+        float q[4], off[3];
+        headmath::YawQuat(headmath::YawOfRight(xf), q);
+        headmath::Rotate(q, h.hand[PrimaryHand()].rel.p, off);
+        for (int i = 0; i < 3; ++i) g_hand[i] = xf[9 + i] + off[i];
         g_handTest = false;
     } else if (g_testHand > 0) {
-        rel[0] = 0;
-        rel[1] = -g_testHandDown;
-        rel[2] = -g_testHand;
+        // mao de teste: na direcao completa da vista (o mouse inclina no monitor), mais um desvio para baixo
+        for (int i = 0; i < 3; ++i) g_hand[i] = xf[9 + i] - xf[6 + i] * g_testHand;
+        g_hand[1] -= g_testHandDown;
         g_handTest = true;
     } else {
         return false;
     }
-    float q[4], off[3];
-    headmath::YawQuat(headmath::YawOfRight(xf), q);
-    headmath::Rotate(q, rel, off);
-    for (int i = 0; i < 3; ++i) g_hand[i] = xf[9 + i] + off[i];
     memcpy(out, g_hand, sizeof(g_hand));
     g_handOk = true;
     return true;
@@ -397,7 +405,7 @@ void LoadIni(HMODULE self) {
     g_slack = IniFloat("Hands", "ReachSlackCm", 25) / 100;
     g_point = IniInt("Hands", "Point", 0);
     g_testHand = IniFloat("Hands", "TestHandCm", 0) / 100;
-    g_testHandDown = IniFloat("Hands", "TestHandDownCm", 30) / 100;
+    g_testHandDown = IniFloat("Hands", "TestHandDownCm", 0) / 100;
     g_handLog = IniInt("Debug", "HandLog", 1) != 0;
     Log("controles: Hand=%s Turn=%s TurnSpeedDeg=%.0f SnapDeg=%.0f CountsPerDeg=%.2f AutoCalibrate=%d "
         "CursorSpeed=%.0f InjectWithoutFocus=%d",
@@ -493,8 +501,7 @@ bool PickZone(BYTE* cam, BYTE* obj, int zone) {
     if (!g_interact || !obj || zone < 0) return false;
     __try {
         const int mode = *reinterpret_cast<const int*>(0x007DA1B8);
-        if (mode != 1 || reinterpret_cast<const BYTE*>(0x0065D2DC)[mode] ||
-            reinterpret_cast<const BYTE*>(0x0065F114)[mode])
+        if (mode != 1 || reinterpret_cast<const BYTE*>(0x0065D2DC)[mode])
             return false;  // so o gameplay 3D; o modo 2D escolhe pelo cursor
         float hand[3];
         if (!HandWorld(hand)) return false;
