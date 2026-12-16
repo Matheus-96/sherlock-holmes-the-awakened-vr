@@ -36,7 +36,7 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 
 - Os 10 hooks novos de função do jogo e de desenho entraram (`MH_OK`); saída com código 0.
 - Ordem do quadro no menu: `RenderFrame` (`ret=0x43096B`) → `BeginScene` → 2 `Clear` → `RenderFlush` → 5 desenhos → `EndAndPresent` → `EndScene` → `Present`. Sem RenderWorld (não há câmera no menu).
-- Numa de três execuções o jogo parou de apresentar ~6 s depois de abrir (0 fps até ser encerrado à força), antes de qualquer F11; a repetição com o jogo em foco ficou em 75 fps. Mesmo sintoma da 4.2, anterior à sonda. [hipótese] Perda de foco em tela cheia.
+- Numa de três execuções o jogo parou de apresentar ~6 s depois de abrir (0 fps até ser encerrado à força), antes de qualquer F11; a repetição com o jogo em foco ficou em 75 fps. [relato] O usuário tinha minimizado o jogo. Mesmo sintoma da 4.2, anterior à sonda; [hipótese] lá a causa foi a mesma.
 
 ### Roteiro em gameplay (na tela; headset não é necessário)
 
