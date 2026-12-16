@@ -234,3 +234,14 @@ O que o log responde:
 - `mao:` e `mao-pick:` mostram as distâncias, o raio e o alcance. Isso confirma se `+0x184` é raio² e se `+0x174` ou `+0x188` é o melhor ponto.
 - `pick:` mostra o `+0x3A0` do jogo, para conferir que a escolha da mão chegou ao objeto atual.
 - `in:` (sonda de entrada) mostra os botões injetados e, no passo 5, o caminho do diálogo e da digitação.
+
+### Resultado no headset (2026-12-16, `shvr.log` das 07:47)
+
+- [relato] O usuário disse que tudo **funcionou perfeitamente**: andar, girar, interação pela mão com o grip, inventário e menu. Único problema: **o ícone de ação (a mão) sobre o item fica desfocado**, como se estivesse numa posição diferente em cada olho.
+- observado no log:
+  - `mao-pick:` escolheu a zona com `d174=0.66`, `d188=0.63`, `r180=sqrt184=0.41` e alcance 0,66. Isso bate com `+0x184` = raio² e com o raio em `+0x180`.
+  - `giro:` mediu de 6,0 a 10,3 contagens por grau. O ini ficou com `CountsPerDeg=8.04`.
+- Causa provável, pelo código Lua (bloco 3861, `game_aim_initialize`): no modo `fps`, a mira e o ícone de ação são uma imagem 2D no **centro da tela** virtual (`x = (1024 - largura)/2`, `y = (768 - altura)/2`). Não acompanham o objeto.
+  - [hipótese] O RenderFlush roda uma vez por olho e desenha a imagem no mesmo pixel nas duas metades. Só que o FOV de cada olho é assimétrico (esquerdo L-49 R45, direito L-45 R49). O centro da imagem de cada olho fica cerca de 4,3° para o lado de fora: −4,3° no esquerdo, +4,3° no direito. Na prática, os dois olhos veem o ícone com cerca de 8,6° de divergência, que não dá para fundir. Por isso parece desfocado ou duplo.
+  - Correção: desenhar a camada 2D de gameplay por olho, como um plano parado à frente da cabeça (deslocar cada olho pela projeção dele). Isso também corrige a mira e o HUD, então é o escopo da #40 (`05-cabeca-estereo.md` já aceitava a disparidade zero da interface até a #40).
+
