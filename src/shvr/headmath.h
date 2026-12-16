@@ -70,6 +70,13 @@ inline void Compose(const float game[12], const Pose& rel, float out[12]) {
     for (int i = 0; i < 12; ++i) out[i] = m[i];
 }
 
+// Gira um vetor do mundo em torno do Y. E a direcao do passo do andar.
+inline void TurnVector(float v[3], float yaw) {
+    float q[4];
+    YawQuat(yaw, q);
+    Rotate(q, v, v);
+}
+
 // Pose "child" expressa dentro de "parent" (olho dentro da cabeca).
 inline Pose Chain(const Pose& parent, const Pose& child) {
     Pose out;

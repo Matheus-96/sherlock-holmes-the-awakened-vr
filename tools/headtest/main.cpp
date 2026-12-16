@@ -121,5 +121,17 @@ int main() {
     Check("frustum justo", got, want, 2);
 
     std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
+    // andar: a direcao do passo gira como a vista (frente = -tras)
+    Pose yawOnly;
+    YawQuat(0.5f, yawOnly.q);
+    Compose(game, yawOnly, out);
+    float walkDir[3] = {-game[6], -game[7], -game[8]};
+    const float view[3] = {-out[6], -out[7], -out[8]};
+    TurnVector(walkDir, 0.5f);
+    Check("andar vai para onde a vista aponta", walkDir, view, 3);
+    float side[3] = {game[0], game[1], game[2]};
+    TurnVector(side, 0.5f);
+    Check("passo lateral gira junto", side, out, 3);
+
     return g_failed != 0;
 }

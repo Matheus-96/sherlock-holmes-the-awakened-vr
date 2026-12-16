@@ -486,6 +486,28 @@ __declspec(naked) void RenderFrameDetour() {
     }
 }
 
+// Direcao do passo do andar, um por tipo de personagem: componente em EAX, vetor de saida em ESI,
+// sem argumentos na pilha. O original roda primeiro; o mod so gira a saida.
+void* WalkAOrig = nullptr;
+void* WalkBOrig = nullptr;
+void __cdecl OnWalk(float* dir, int path) { head::WalkDirection(dir, path); }
+#define WALK_DETOUR(name, path)                   \
+    __declspec(naked) void name##Detour() {       \
+        __asm { call dword ptr [name##Orig] }     \
+        __asm { pushfd }                          \
+        __asm { pushad }                          \
+        __asm { cld }                             \
+        __asm { push path }                       \
+        __asm { push esi }                        \
+        __asm { call OnWalk }                     \
+        __asm { add esp, 8 }                      \
+        __asm { popad }                           \
+        __asm { popfd }                           \
+        __asm { ret }                             \
+    }
+WALK_DETOUR(WalkA, 0)
+WALK_DETOUR(WalkB, 1)
+
 // 0x4F30E0: camera em EAX, dois argumentos de pilha (tempo, FOV em graus), ret 8.
 void __cdecl OnBeforeFov(const BYTE* cam, float* fovDeg) { head::BeforeFov(cam, fovDeg); }
 void __cdecl OnAfterFov() { head::AfterFov(); }
@@ -537,6 +559,12 @@ const GameHook kGameHooks[] = {
     {"CamSet", 0x004F35B0,
      {0x83, 0xEC, 0x34, 0x53, 0x8B, 0xD8, 0xD9, 0x83, 0x24, 0x02, 0x00, 0x00, 0x55, 0xD8, 0x1D, 0x08},
      CamSetDetour, &CamSetOrig},
+    {"WalkA", 0x005866A0,
+     {0x8B, 0x48, 0x50, 0x8B, 0x51, 0x34, 0x83, 0xEC, 0x2C, 0x57, 0x8B, 0xBA, 0x94, 0x00, 0x00, 0x00},
+     WalkADetour, &WalkAOrig},
+    {"WalkB", 0x00584AB0,
+     {0x8B, 0x48, 0x60, 0x8B, 0x51, 0x28, 0x83, 0xEC, 0x2C, 0x57, 0x8B, 0xBA, 0x94, 0x00, 0x00, 0x00},
+     WalkBDetour, &WalkBOrig},
     {"CamApply", 0x004F4DE0,
      {0x51, 0x8D, 0x90, 0x8C, 0x00, 0x00, 0x00, 0xE8, 0xC4, 0xE7, 0xFF, 0xFF, 0x8B, 0x15, 0x98, 0xA2},
      CamApplyDetour, &CamApplyOrig},
