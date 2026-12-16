@@ -31,10 +31,41 @@ Cada passo deve ficar separado por uma linha `MARK n`.
 - Quais scancodes o gameplay usa (mapeamento de andar, interagir, inventário).
 - Cooperativo (exclusivo/foreground) e se há joystick enumerado.
 
-## 6.2 Pendências (sondas seguintes)
+## 6.2 Sondas estáticas (REA/Ghidra sobre `game.exe`, SHA-1 do 0.1)
 
-- Como o jogo escolhe o objeto sob o cursor (alcance, raycast, função de picking).
+### Observado
+
+- **Tabela de teclas do jogador: `%APPDATA%\Games\sherlock holmes - the awakened - remastered\setup.ini`, seção `[keys]`** (não está no exe). Formato `acao_N = TECLA`, até dois vínculos por ação. Os nomes usados: `KEY_A..Z`, `KEY_0..9`, `UpArrow`, `Esc`, `SPACE`, `LSHIFT`, `LCONTROL`, `RCONTROL`, `CAPSLOCK`, `PGUP`, `PGDN`, `F1..F12`, `MBTN0..2` (botões do mouse) e **`JOY0..JOY7`** (botões de joystick). Respeitar o remapeamento do usuário = ler esse arquivo, ou mapear pelo nome da ação.
+- Ações da instalação do usuário:
+
+| Ação | Teclas | Efeito [hipótese pelo nome] |
+|---|---|---|
+| `forward/back/left/right` | W/S/A/D e setas | andar |
+| `special0` | `MBTN0`, `JOY0` | botão primário: interagir/clicar |
+| `special1` | `MBTN1`, `JOY1` | botão secundário |
+| `switchstance` | `LCONTROL`, `MBTN2` | agachar |
+| `switchmove` | `LSHIFT`, `JOY6` | andar/correr |
+| `switchcamera` | `R`, `JOY7` | trocar câmera |
+| `hint` | `SPACE` | dica |
+| `mainmenu` | `Esc` | menu principal |
+| `gamemenuinventory` | `I`, `JOY5` | inventário |
+| `gamemenudialog` | `E` | diálogos |
+| `gamemenudocuments` / `maps` / `reports` | `T` / `C` / `N` | documentos, mapa, relatórios |
+| `hot1..hot9` | `1..9` | atalhos |
+| `nextitem` / `previtem` | `]` / `[` | itens |
+| `scrollup/down` | `PGUP/PGDN` | rolar |
+| `alwaysrun` / `automove` | `CAPSLOCK` / `RCONTROL` | correr/andar sozinho |
+
+  O `C` visto na sonda de entrada é o mapa. Fora de teclas, `[camera] sense`, `invert_camera` e `[mouse] sense` ficam no mesmo arquivo.
+- O jogo **já tem o conceito de botões de joystick** (`JOY0..7`), mas só mapeia botões: não foi criado nenhum device de joystick na sessão (sem controle conectado), e não há eixos na tabela. Andar e olhar continuam por teclado e mouse.
+- Leitor de entrada: `FUN_004136a0` (`0x004136A0`, contém `game.exe+0x1379C`). Faz `Acquire` (vtable `+0x1C`), `Poll` (`+0x64`) e `GetDeviceData` (`+0x28`) com `cbObj=0x14`, buffer de 500. Cada evento passa por `FUN_004119c0` (traduz o offset DirectInput num código do jogo; `0x9A` = ignorado). Códigos `0` a `4`: eixos do mouse (`0,2` = X, `1,3` = Y, `4` = roda), com valor ignorado se `|v| > 1000`; viram `FUN_00413420`/`FUN_00426320` (X,Y) e `FUN_00415350`/`FUN_00413460` (roda). Códigos `>= 5`: botões/teclas, empilhados numa fila `{codigo, pressionado = (data>>7)&1, tempo}` consumida depois.
+- Mensagem de erro `Failed map virtual button [special0] to setup` em `0x4155F9` (referência única): o mapeamento ação → tecla é feito ali, a partir de `setup.ini`. `btnSpecial0` (nome de script) tem referência única em `0x4284A6`.
+
+### Pendências
+
+- **Como o jogo escolhe o objeto sob o cursor** (alcance, raio, função de picking): partir do consumidor de `special0` (`0x4284A6`) e da fila do leitor. Não analisado ainda.
 - Se o corpo do Sherlock é desenhado em 1ª pessoa e como isolar as mãos (`chr_sherlock_body`).
+- O `WM_CHAR` do texto: sem dado (ver resultados da sonda de entrada).
 
 ## Resultados da sonda de entrada (sessão de 2026-12-15, 23:07 a 23:10)
 
