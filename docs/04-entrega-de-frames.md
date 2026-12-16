@@ -57,7 +57,7 @@ Fica para a #21: custo da ponte e FPS, engasgos, painel curvo, gamma e taxa (72 
 
 ## 4.2 Tela de cinema (#21)
 
-Estado: implementada, **não testada no headset**. Os testes sem headset não sobem a thread XR: a cópia nessa thread, o painel curvo e o pedido de 72 Hz **nunca rodaram**.
+Estado: **testada no headset** (ver o fim desta seção).
 
 ### O que mudou
 
@@ -117,3 +117,24 @@ RefreshRate=0
 ```
 
 No `setup.ini` do jogo, `F7` e `F8` só aparecem como `f7_0`/`f8_0`, sem ação nomeada — observado. [hipótese] Não colidem. Se colidirem, acrescentar `CurveKey=<código>` ou `PathKey=<código>` ao `shvr.ini`.
+
+### No headset — observado (2026-12-15, Quest 2 + Virtual Desktop, ~1,5 min)
+
+[relato] "Está ótimo". Sem comentário separado sobre cor, brilho ou conforto; não houve marcas F11.
+
+| Item | Valor |
+|---|---|
+| Taxa | o runtime anunciou só 72 Hz; sessão a 72 Hz |
+| Custo da ponte, `separado` (thread do jogo) | média de 0,56 a 0,88 ms por quadro (4.1: 14,6 a 26,8 ms) |
+| Cópia na thread XR | média de 0,04 a 0,16 ms; máximo 8,6 ms |
+| FPS do jogo em gameplay | 75 estável; as quedas coincidem com carga e com a pausa abaixo |
+| Painel curvo e plano | os dois alternaram por `F7` sem falha |
+| Rampa de gamma | os valores registrados são sempre os da rampa linear |
+| Saída | `ExitProcess(0)`, `xrDestroySession` = 0, `xrDestroyInstance` = 0; nenhum `game.exe` depois |
+
+- O caminho `direto` foi ligado várias vezes, sempre por poucos segundos, e não fechou nenhuma janela de 375 quadros: **o custo dele a 72 Hz não foi medido**. O FPS por segundo continuou em ~75 nesses trechos, então a [hipótese] sobre a origem do custo da 4.1 (espera pelo headset) segue sem confirmação; a 4.1 rodou a 60 Hz.
+- De 21:04:15 a 21:04:37 o jogo não apresentou quadros (0 fps), com a thread XR ativa; depois voltou sozinho. [hipótese] Perda de foco.
+- Não se sabe se o ajuste de brilho do jogo foi mexido nesta sessão.
+- O jogo a 75 fps num headset a 72 Hz repete ou descarta cerca de 3 quadros por segundo. Fica registrado, sem correção.
+
+Log: `build/logs/shvr-4.2-headset.log` (local, fora do git).
