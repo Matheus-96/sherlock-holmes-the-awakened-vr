@@ -27,7 +27,7 @@ Caminho: `cenas = *0x7DA260` → `cena = obj(cenas+0x10 [cenas+0x1C])` → `ator
 | `ator+0x1E8` | [hipótese] transform 3x4 do ator, posição em `+0x20C` (`0x4606D0` copia 12 dwords de `+0x1E8`; `0x4FC8E0` subtrai `+0x20C..+0x214` de dois atores) |
 | `ator+0x4C0` | [hipótese] a cena: tem o mesmo padrão de câmera ativa (`+0x3B0`/`+0x3B8`) |
 | `ator+0x4C4` | componente do personagem (o mesmo do yaw do corpo, `05-cabeca-estereo.md`) |
-| `ator+0x4E0` | esqueleto (o "animador", argumento de `0x4FEE80`) |
+| `ator+0x4E0` | esqueleto, embutido no ator (o "animador", argumento de `0x4FEE80`) |
 | `ator+0x6C0`, `+0x6C8` | partes da malha (passo `0x3DC`) e contagem; flags da parte em `+0xC` (bit `0x1` visível, `0x2` desenhada [hipótese]) |
 | esqueleto `+0x34` | ordem de atualização (índices); contagem em `+0x48` |
 | esqueleto `+0x40` | ossos, **ordenados por nome**, passo `0x1D8` (= `ator+0x520`) |
@@ -48,7 +48,7 @@ Registro de osso (`0x1D8` bytes):
 | `+0x1CA` | índice no controlador de esqueleto `+0x4C` (short) |
 | `+0x1CC` | índice no controlador "olhar para" de esqueleto `+0x58` (short) |
 
-O espaço da matriz em `+0x154` (mundo ou modelo) está em aberto. No código lido, `esqueleto+0xC` vai para a mistura (`0x503270`), e o osso sem pai recebe um só `0x43CA60`, sem multiplicação pelo ator. A sonda decide comparando a posição de `bip01 head` com `ator+0x20C` e com a câmera.
+A matriz em `+0x154` está no **espaço do modelo** (observado em tempo de execução, 2026-12-16; ver "Sessão em tempo de execução"). No código lido, `esqueleto+0xC` vai para a mistura (`0x503270`), e o osso sem pai recebe um só `0x43CA60`, sem multiplicação pelo ator.
 
 Unidade: metros. `headmath.h` usa a mesma convenção do jogo e do OpenXR (mão direita, Y para cima, −Z à frente, metros), e o estéreo aprovado na #38 depende disso. As constantes vistas aqui concordam: limite de corte 0,25 e raio 0,2 (`05-cabeca-estereo.md`), 1,5/2,0/20 e o −0,3 de agachar em `0x4FC8E0`.
 
@@ -63,11 +63,11 @@ Unidade: metros. `headmath.h` usa a mesma convenção do jogo e do OpenXR (mão 
 - Nada roda sem ao menos um destes: `esqueleto+4` bit `0x10`, `ator+0x148` bit `0x40`, `ator+0x14C` bit `0x100`.
 - Só atualiza **todos** os ossos se `ator+0x148` bit `0x8` (ou o argumento `forçar`, de `ator+0x148` bit `0x20000`). Senão atualiza 0 ou `esqueleto+0x8C` ossos, sempre os primeiros na ordem de atualização (`esqueleto+0x34`).
 - Argumentos das três chamadas (observado nos bytes):
-  - `0x4606D0` (`0x4609B2`): `forçar = (ator+0x148 & 0x20000) != 0`. O bit `0x20000` é o do **personagem principal** (`0x464170`, `Select main character`). Então o esqueleto do Sherlock é atualizado **inteiro** a cada passada, visível ou não. Com `forçar`, também rodam o controlador "olhar para" e a segunda camada de anim.
+  - `0x4606D0` (`0x4609B2`): `forçar = (ator+0x148 & 0x20000) != 0`. O bit `0x20000` é o do **personagem principal** (`0x464170`, `Select main character`). Então o esqueleto do Sherlock é atualizado **inteiro** a cada passada, visível ou não. O primeiro argumento é `ator+0x4E0` por `lea`: o esqueleto mora dentro do ator. Com `forçar`, também rodam o controlador "olhar para" e a segunda camada de anim.
   - `0x461840` (`0x461A2D`): parcial = 1, forçar = 0 (criação).
   - `0x4641E0` (`0x464961`): parcial = 0, forçar = 0; só roda quando o bit `0x8` acaba de ligar.
 - Em `0x4606D0`, antes da chamada `0x4609B2`, não há teste de visibilidade nem do bit `0x8` (observado na assembly). As saídas antes dela são: `ator+0x148` sem o bit `0x2` ou `ator+0x14C` sem o bit `0x10` (sai já no início), e um ramo com `+0x14C` bit `0x8` (pausa?) que pede o método `+0x34` do controlador.
-- [hipótese forte] Os braços do Sherlock são animados com o corpo escondido. Falta provar duas coisas: que `0x4606D0` roda a cada quadro para o jogador (é virtual, sem chamador direto) e que a porta de `0x4FEE80` abre (`esqueleto+4` bit `0x10`, que `0x4FE720` liga quando uma camada de anim avança, ou `+0x148` bit `0x40`, ou `+0x14C` bit `0x100`). A sonda confirma.
+- Os braços do Sherlock são animados com o corpo escondido (observado em tempo de execução, 2026-12-16): `0x4606D0` → `0x4FEE80` roda a cada quadro para o jogador em 1ª pessoa, com `forçar = 1` e `esqueleto+4` = `0x12`.
 - `esqueleto+0x8C` não é escrito por nenhum `mov [reg+0x8C]` no código do esqueleto (`0x4FE000`–`0x506000`); o construtor `0x4FE460` também não o inicia. [hipótese] É o terceiro campo de um sub-objeto em `+0x84` (dono, flags `+0x88`, contagem) escrito por método próprio. Não importa para o jogador, que usa `forçar`.
 - O ator é `*(esqueleto+0)`.
 - Chamada por `0x4606D0` (atualização do ator, [hipótese] virtual: sem chamador direto), `0x461840` (criação do modelo) e `0x4641E0` (visibilidade; chama quando o bit `0x8` acaba de ligar).
@@ -288,16 +288,75 @@ Endereços para o `game.exe` de SHA-1 `68CD30DF543A5003809605E7108E17E3594459DA`
 
 ### Em aberto
 
-- O esqueleto é animado com o corpo escondido? [hipótese forte] Sim para o personagem principal; ver "Atualização do esqueleto: `0x4FEE80`" (argumento `forçar` = bit `0x20000`). Quem escreve `esqueleto+0x8C` segue aberto, sem efeito no jogador.
-- **O que esconde o corpo no modo `Game` não foi achado.** Candidatos, nenhum confirmado:
-  - o bit `0x4` das partes (o mesmo de `element_hide`), mexido por código C++ do controlador fps (`CONTROLLER_FPS_SETUP`);
-  - a tabela de células `*(cena+1000)[ator+0x140]`;
-  - o corpo nem ser escondido: a câmera fica dentro da cabeça e o corpo sai do campo de visão ou é cortado pelo near plane.
+Fechados pela sessão em tempo de execução (seção seguinte): o esqueleto é animado em 1ª pessoa, o bit `0x4` das partes não esconde o corpo, e o corpo não está só fora da tela. Segue aberto:
+
+- Quem tira o Sherlock da lista de atores que `0x46A2E0` percorre (ou por que `0x4641E0` não roda para ele) no modo `Game`.
 - O teste de `câmera+0x3D4` vtable `+8` só vale com o bit `0x40` (modo `2d`), então perdeu prioridade.
+- Quem escreve `esqueleto+0x8C`; sem efeito no jogador.
 
-## Sonda proposta (não construída)
+## Sessão em tempo de execução (Frida, 2026-12-16)
 
-Primeiro só log; as chaves B–D abaixo mudam o jogo e ficam desligadas até alguém apertar.
+Método: `game.exe` aberto com o `shvr.asi` da 5.2 já instalado (nada foi instalado nem compilado); Frida anexado ao processo só para ler memória e contar chamadas (hooks em `0x4FEE80` e `0x4606D0`, leitura a cada 2 s). Nenhum hook coincide com os da 5.2. O usuário jogou: andou e conversou em 1ª pessoa, olhou para baixo, trocou para 3ª pessoa e voltou (por volta de 07:57). Script e log ficam no scratchpad, fora do repositório.
+
+### Esqueleto (observado)
+
+- O esqueleto fica **dentro** do ator: a chamada em `0x4609B2` passa `lea edx, [edi+0x4E0]`. Ossos em `*(ator+0x520)` (= `esqueleto+0x40`), contagem em `ator+0x528` (= `esqueleto+0x48`): **67** em jogo, ordenados por nome: os 52 do corpo e `bip01`, 13 do rosto (`cheekl` … `lipsu`, `jaw`, `eye*`) e `root` no fim.
+- `0x4FEE80` roda uma vez por `0x4606D0`, **a cada quadro** (cerca de 72 por segundo, igual ao fps do jogo), sempre com `forçar = 1`, em 1ª e em 3ª pessoa. `esqueleto+4` = `0x12` (bit `0x10` ligado). A rotação local da cabeça e a posição das mãos mudam entre leituras. **Os braços são animados em 1ª pessoa.**
+- Com o jogo pausado (menu), `0x4FEE80` some por vários segundos; volta ao fechar o menu.
+- A matriz `+0x154` do osso está **no espaço do modelo**, não no mundo: parado, `bip01 head` `+0x178` = (−0,019; 1,590; 0,007) e `bip01 r hand` = (0,019; 0,949; 0,224), com o ator em (26,6; −5,6; 16,3). Andando em 3ª pessoa, os valores continuam pequenos. Y para cima; as mãos ficam a ±0,22 m no eixo Z do modelo.
+- `esqueleto+0x8C` = 3.
+
+### Câmera (observado)
+
+- `cena = *(ator+0x4C0)`; câmera ativa = `*(*(cena+0x3B8) + 4 * *(cena+0x3B0))` (índice 0 na sessão); posição em `+0x110`.
+- Em 1ª pessoa a câmera fica **exatamente acima** da origem do ator: mesmo X e Z, 1,704 m acima. É 0,11 m acima da origem de `bip01 head` (1,59 m).
+- Em 3ª pessoa: modo `3d` (10), `DAT_007DA1AC` = `0x0`, câmera a cerca de 3,3 m. Em 1ª pessoa: modo `Game` (1), `DAT_007DA1AC` = `0x20`. Na saída pelo menu, modo `Stillframe` (6).
+- Câmera `+0x3CC` = 10 em `Game` e em `3d`, e 4 em `Stillframe`.
+
+### Visibilidade (observado)
+
+- **Olhando para baixo em 1ª pessoa não aparece corpo nenhum** (relato do usuário). O candidato "corpo visível, só fora da tela" caiu.
+- Flags `+0xC` das partes: `body` = `0xEF` **em 1ª e em 3ª pessoa**. `head` e `top_hat` oscilam entre `0xED` e `0xEF` em 1ª pessoa, e ficam `0xEF` em 3ª. `deerstalker` e `trubka` `0x8`, as demais `0x0`. O candidato "bit `0x4` da parte" caiu: o corpo tem os mesmos bits nos dois modos.
+- A entrada da tabela de células `*(cena+1000)[ator+0x140]` não muda entre os modos (índice 354).
+- **`ator+0x148` muda com o modo:**
+
+| Modo | `ator+0x148` | Bits que diferem |
+|---|---|---|
+| `Game` (1ª pessoa) | `0x13336E72` | `0x200`, `0x400`, `0x800` ligados; `0x4`, `0x8` desligados |
+| `3d` (3ª pessoa) | `0x1333607E` | `0x4`, `0x8` ligados; `0x200`, `0x400`, `0x800` desligados |
+| `Dialog` | `0x1233687E` | `0x4`, `0x8` e `0x800` ligados |
+
+- Quem mexe nesses bits (busca por `byte ptr [reg+0x149]`, observado):
+  - `0x200` é desligado em `0x4641E0` (`0x4645EE`, a visibilidade);
+  - `0x400` é desligado em `0x460E40` (`0x460F4E`, a cadeia do skinning);
+  - `0x800` é desligado em `0x4606D0` (`0x4609F4`, a atualização);
+  - `0x100`/`0x200`/`0x400`/`0x800` são ligados juntos em `0x465360`, `0x4656B0`, `0x465790` e `0x4666E0`;
+  - `0x4` e `0x8` são os que `0x4641E0` liga quando alguma parte tem os bits `0x1`/`0x2`.
+- [hipótese forte] `0x200`/`0x400`/`0x800` são pedidos pendentes de visibilidade, skinning e atualização, que cada etapa limpa ao rodar. Em 1ª pessoa, `0x200` e `0x400` ficam ligados e `0x4`/`0x8` desligados: **`0x4641E0` e `0x460E40` não rodam para o Sherlock**. Ele não é testado para desenho nem tem a pele refeita. As flags das partes ficam com o último valor de antes, o que explica `body` = `0xEF` sem aparecer.
+- `0x4641E0` tem dois chamadores diretos:
+  - `0x465C00`, configuração única: liga `0x40700 | 0x4C` e roda uma vez;
+  - `0x46A2E0`, virtual (vtable em `0x670308`): percorre uma lista de atores (`ECX+8`, contagem em `ECX+0x10`) e chama `0x4641E0` para cada um.
+- [hipótese] Em 1ª pessoa o Sherlock fica fora dessa lista, ou a lista não é percorrida para ele. A próxima sessão confere.
+
+### Consequências para a 5.4
+
+- Não basta mexer em flags de parte. Para mostrar os braços, o mod precisa fazer o Sherlock passar pela visibilidade (`0x4641E0`) e pelo skinning (`0x460E40` → `0x462FF0`) no modo `Game`, ou pôr o ator de volta na lista de `0x46A2E0`. Depois, esconder cabeça, chapéus e o que mais atrapalhar.
+- A IK pode escrever nos ossos (espaço do modelo) entre `0x4FEE80` e o skinning. Os ossos já são atualizados a cada quadro.
+
+## Próxima sessão Frida (sem instalar nada)
+
+A sessão de 2026-12-16 respondeu boa parte da sonda abaixo sem compilar o `shvr.asi`: Frida anexado ao jogo, com o mod da 5.2 instalado. A próxima rodada usa o mesmo método. As chaves A–D da sonda original saem; o que sobra:
+
+1. Só leitura, em `Game` e em `3d`:
+   - hook em `0x46A2E0`: a lista (`ECX+8`, contagem `ECX+0x10`) tem o Sherlock?
+   - hooks em `0x4641E0` e `0x460E40`: quantas vezes rodam por segundo para o Sherlock, e o endereço de retorno.
+   - Se a lista não tem o Sherlock, achar quem a monta e o teste que o deixa de fora.
+2. Teste que muda o jogo, com o usuário olhando a tela: no fim de `0x46A2E0` (thread do jogo), chamar `0x4641E0(Sherlock)` se ele não passou por ali. O corpo aparece em 1ª pessoa? Precisa antes confirmar na assembly a convenção de chamada de `0x4641E0`.
+3. Lanterna (antiga chave D): com a lanterna acesa, posição da parte `fonar` e das duas mãos em `fps`.
+
+## Sonda proposta (não construída; em grande parte respondida pela sessão Frida)
+
+Primeiro só log; as chaves B–D abaixo mudam o jogo e ficam desligadas até alguém apertar. **B caiu**: o corpo já tem o bit `0x4` em 1ª pessoa, sem aparecer.
 
 - Hooks: `0x4FEE80` (entrada e saída), `0x460E40` (ECX = ator), RenderFrame (já existe). Filtrar o jogador: em `0x4FEE80` o ator é `*(esqueleto+0)`.
 - Por quadro, ordem: atualização do esqueleto do jogador, skinning do jogador, RenderFrame. Quantas vezes cada um roda. Em cada `0x4FEE80`, o endereço de retorno (atualização `0x4606D0`, criação `0x461840` ou visibilidade `0x4641E0`) e se a chamada está dentro de RenderFrame: [hipótese] a visibilidade pode rodar por câmera, e então por passada do estéreo.

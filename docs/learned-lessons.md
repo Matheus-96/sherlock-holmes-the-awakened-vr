@@ -167,6 +167,7 @@ Regra que economizou retrabalho: **nenhuma fase começa sem autorização; commi
 - **Jogo não termina ao fechar** (processo preso, intermitente): suspeita de thread OpenXR `detach` sem `xrEndSession`/`xrDestroyInstance`. Tratar o encerramento desde cedo.
 - Backups antes de cada instalação (`build/backup/*`), log de cada sessão arquivado.
 - GUI de configuração (PySide6 → exe único) edita o ini preservando comentários; vale quando passam de ~30 chaves.
+- **Sonda de leitura sem compilar:** anexar o Frida ao `game.exe` em execução (hooks de contagem e leitura de memória) responde perguntas de sonda em minutos, sem instalar nem compilar o `shvr.asi` e sem atrapalhar o build de outra tarefa que esteja instalado. Copiar o `shvr.log` antes, porque a sessão o sobrescreve. Na 5.4 (2026-12-16), uma sessão de 2 minutos fechou três candidatos que a análise estática não fechava (`07-corpo-ik.md`).
 
 ---
 
