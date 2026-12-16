@@ -151,3 +151,14 @@ Com `[Head] TestYawDeg=30`: carregar um save, ficar parado sem mexer o mouse, an
 Também relatar engasgos (primeira vez com o vsync desligado no 9On12) e se o fundo das telas 2D mostra o último quadro girado ou inclinado.
 
 Limites conhecidos: andar segue o mouse, não a cabeça (yaw do corpo pendente); a mesma imagem nos dois olhos não dá profundidade; a tela de inspeção de objeto e o reflexo não foram testados.
+
+
+### Sessão no headset — observado (2026-12-15, ~1 min)
+
+`build/logs/shvr-5.1-mono-headset.log`. [relato] "Testei no headset, tudo certo."
+
+- O VDXR aceitou a camada de projeção com a mesma imagem nas duas vistas (sem `FALHA` nem recusa).
+- 72 Hz, período médio de 13,92 a 13,93 ms com a vista pela cabeça; ponte de 0,6 a 0,9 ms em média. Primeiro pico de `unwrap` de 11 ms ao carregar.
+- Conversa: painel (`modo`), e volta para a cabeça 0,17 s depois de o modo voltar a `Game`.
+- Telas sem CamSet foram para o painel, reposicionado à frente.
+- `F10` recentrou em gameplay.
