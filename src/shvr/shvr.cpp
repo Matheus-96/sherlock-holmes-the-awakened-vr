@@ -12,6 +12,7 @@
 #include <MinHook.h>
 
 #include "head.h"
+#include "inputprobe.h"
 #include "log.h"
 #include "probe.h"
 #include "xr.h"
@@ -343,6 +344,7 @@ DWORD WINAPI SummaryThread(void*) {
         QueryPerformanceCounter(&now);
         LogSecond(MsBetween(last, now) / 1000);
         head::LogSecond();
+        inputprobe::LogSecond();
         last = now;
     }
 }
@@ -840,6 +842,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
         return TRUE;
     }
     HookGame();
+    inputprobe::Install(self);
     if (void* exitProcess = reinterpret_cast<void*>(
             GetProcAddress(GetModuleHandleA("kernel32.dll"), "ExitProcess")))
         Hook("ExitProcess", exitProcess, hkExitProcess, reinterpret_cast<void**>(&oExitProcess));
