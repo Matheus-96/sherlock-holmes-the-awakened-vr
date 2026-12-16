@@ -60,3 +60,32 @@ Depois, o `shvr.log` da pasta do jogo responde:
 - a ordem completa de um quadro em gameplay e onde o reflexo roda;
 - se as constantes dos shaders derivam de `+0x15C` × `+0x19C` (mudar a câmera basta);
 - que sinal separa tela 2D de gameplay, e se ele pisca.
+
+### Sessão em gameplay — observado (2026-12-15, ~3,5 min, na tela)
+
+Log: `build/logs/shvr-5.1-sonda.log` (local). 11 marcas; saída com código 0. [relato] Conversa e cutscene vieram juntas; não havia água nem espelho. Quase todos os `F11` caíram em gameplay, antes de abrir a tela (só o do menu de pausa caiu dentro); as telas aparecem nas linhas `tipo:`.
+
+**Ordem de um quadro em gameplay**
+
+1. CamSet (`ret=0x4F3A1F`), antes de RenderFrame.
+2. RenderReflect → RenderScene (sem desenhos nesta área) → RenderContexts → RenderShadow (às vezes redesenha um mapa de sombra 4096x4096, formato 28).
+3. `BeginScene`, 2 `Clear`.
+4. RenderWorld: mundo (com um `Clear` só de depth no meio) → `EndScene` → `StretchRect` do backbuffer → cadeia de pós-processo em tela cheia (1280x1024 e 640x512, cada passe com seu `BeginScene`/`EndScene`) → `BeginScene`.
+5. RenderFlush (2 a 5 desenhos) → EndAndPresent (`EndScene`, `Present`).
+
+- RenderWorld devolve uma cena aberta. [hipótese] Para dois olhos: RenderFrame → `EndScene` → copiar o backbuffer → CamSet do outro olho → RenderFrame → Present do jogo.
+- O pós-processo lê o backbuffer dentro de RenderWorld, então cada olho precisa passar por ele inteiro.
+
+**Matrizes dos shaders**
+
+- Nos passes de RenderWorld, os 238 blocos 4x4 amostrados (`c0` e `c234`) são, transpostos, uma matriz de mundo afim vezes `inverse(+0x15C) × +0x19C`. **Mudar a câmera (CamSet e projeção) basta**; não é preciso reescrever constantes.
+- `+0x15C` é a matriz câmera → mundo (mesma de `+0xEC`), não a view. `+0x21C` = 0, ou seja, a projeção vem de `+0x3D8`.
+- Só os primeiros 16 floats de cada bloco maior que 4x4 foram gravados; a sombra não foi conferida.
+
+**Telas 2D**
+
+- Inventário, mapa, documentos, pausa e menu inicial aparecem como modo `Stillframe` (6) sem CamSet do update. [hipótese] Qual bloco é qual tela não foi separado.
+- Sinal para o painel: modo 6 ou quadro sem CamSet. Nenhuma linha `tipo:` foi suprimida: não houve pisca-pisca; há no máximo 1 quadro de atraso entre o modo e o CamSet.
+- Conversa e cutscene: modo `Dialog` (2), com o blender ligado por ~7 s; CamSet continua.
+- 3ª pessoa: modo `3d` (10).
+
