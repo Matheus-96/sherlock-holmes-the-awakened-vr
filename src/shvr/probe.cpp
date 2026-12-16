@@ -210,6 +210,70 @@ void WatchKind() {
 
 void Request() { g_request = true; }
 
+// ---------------------------------------------------------------- watchpoint de escrita (#39)
+// Registradores de debug da thread do jogo apontam para cena+0x39c (DR0) e cena+0x3a0 (DR1).
+// O handler vetorizado registra o EIP de quem escreve (so o primeiro de cada EIP, mais contagem).
+struct WriteHit { DWORD eip; DWORD field; volatile LONG n; DWORD lastVal; };
+WriteHit g_hits[48];
+volatile LONG g_hitCount = 0;
+DWORD g_watchBase = 0;
+
+LONG CALLBACK WatchVeh(PEXCEPTION_POINTERS ep) {
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* c = ep->ContextRecord;
+    if (!(c->Dr6 & 0xF)) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD field = (c->Dr6 & 1) ? 0x39C : (c->Dr6 & 2) ? 0x3A0 : 0;
+    DWORD val = 0;
+    if (g_watchBase && field) val = *reinterpret_cast<const DWORD*>(g_watchBase + field);
+    LONG cnt = g_hitCount;
+    WriteHit* h = nullptr;
+    for (LONG i = 0; i < cnt; ++i)
+        if (g_hits[i].eip == c->Eip && g_hits[i].field == field) { h = &g_hits[i]; break; }
+    if (!h && cnt < 48) {
+        h = &g_hits[cnt];
+        h->eip = c->Eip;
+        h->field = field;
+        h->n = 0;
+        g_hitCount = cnt + 1;
+    }
+    if (h) {
+        ++h->n;
+        h->lastVal = val;
+    }
+    c->Dr6 = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+void ArmWatch(DWORD scene) {
+    static bool veh = false;
+    if (!veh) {
+        veh = true;
+        AddVectoredExceptionHandler(1, WatchVeh);
+    }
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    HANDLE th = GetCurrentThread();
+    if (!GetThreadContext(th, &c)) {
+        Log("watch: GetThreadContext falhou (%lu)", GetLastError());
+        return;
+    }
+    g_watchBase = scene;
+    c.Dr0 = scene + 0x39C;
+    c.Dr1 = scene + 0x3A0;
+    c.Dr6 = 0;
+    c.Dr7 = 0x00DD0005;  // L0 L1, escrita, 4 bytes
+    BOOL ok = SetThreadContext(th, &c);
+    Log("watch: armado cena=%08lX dr0=%08lX dr1=%08lX ok=%d", scene, c.Dr0, c.Dr1, ok);
+}
+
+void LogWatch() {
+    LONG cnt = g_hitCount;
+    for (LONG i = 0; i < cnt; ++i) {
+        LONG n = InterlockedExchange(&g_hits[i].n, 0);
+        if (n) Log("escrita: eip=%08lX campo=+%03lX n=%ld valor=%08lX", g_hits[i].eip, g_hits[i].field, n, g_hits[i].lastVal);
+    }
+}
+
 void InstallCallCounters();
 void LogCallCounters();
 
@@ -331,6 +395,11 @@ void PickSample() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         state = 2;
     }
+    static DWORD armed = 0;
+    if (state == 1 && scene && scene != armed) {
+        armed = scene;
+        ArmWatch(scene);
+    }
     if (scene == lastScene && a == lastA && b == lastB) return;
     lastScene = scene;
     lastA = a;
@@ -402,6 +471,7 @@ void OnPresent() {
     if (GetTickCount() - lastCc >= 1000) {
         lastCc = GetTickCount();
         LogCallCounters();
+        LogWatch();
     }
     if (Tracing()) {
         FlushDraws();
