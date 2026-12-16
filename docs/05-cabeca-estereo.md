@@ -244,3 +244,12 @@ A sessão em gameplay desta rodada (`build/logs/shvr-5.1-estereo-jogo.log`) não
 8. Se algo estranhar, repetir com `Stereo=0` em `[Head]` no `shvr.ini` e comparar.
 
 Esperado: imagem menos nítida que a ideal (cada olho sai do backbuffer 1280x1024) e texto 2D sem profundidade.
+
+### Sessão no headset — observado (2026-12-15, ~80 s)
+
+`build/logs/shvr-5.1-estereo-headset.log` (local). [relato] "Funcionou tudo bem." Os itens do roteiro não foram respondidos um a um.
+
+- Olhos a 63 mm; FOV esquerdo L-49 R45 U48 D-50, direito espelhado; frustum alargado 98° × 100°.
+- Cerca de 45 s seguidos em estéreo a 72 fps, período médio do headset 13,92 ms, sem `FALHA` nem recusa da camada.
+- Passadas (tempo de CPU): 0,9 a 2,0 ms a primeira, 0,5 a 1,4 ms a segunda.
+- Trocas entre cabeça e painel (telas sem CamSet e conversa) e saída com código 0.
