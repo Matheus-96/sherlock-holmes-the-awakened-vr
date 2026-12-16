@@ -274,6 +274,54 @@ void LogWatch() {
     }
 }
 
+// ---------------------------------------------------------------- raycast do picking (#39)
+// 0x623800 e chamada por 0x4F4440 como (origem*, direcao*, comprimento(float), 0x99). Detour naked:
+// copia os argumentos para g_ray quando o chamador esta dentro de 0x4F4440..0x4F464E e salta ao original.
+struct RayArgs { DWORD ret; float o[3]; float d[3]; float len; DWORD flags; volatile LONG n; };
+RayArgs g_ray;
+void* g_rayOrig = nullptr;
+__declspec(naked) void rayDetour() {
+    __asm {
+        push eax
+        push ecx
+        mov eax, [esp + 8]             // retorno
+        cmp eax, 0x004F4440
+        jb done
+        cmp eax, 0x004F464E
+        ja done
+        mov dword ptr [g_ray], eax
+        mov eax, [esp + 12]            // origem*
+        mov ecx, [eax]
+        mov dword ptr [g_ray + 4], ecx
+        mov ecx, [eax + 4]
+        mov dword ptr [g_ray + 8], ecx
+        mov ecx, [eax + 8]
+        mov dword ptr [g_ray + 12], ecx
+        mov eax, [esp + 16]            // direcao*
+        mov ecx, [eax]
+        mov dword ptr [g_ray + 16], ecx
+        mov ecx, [eax + 4]
+        mov dword ptr [g_ray + 20], ecx
+        mov ecx, [eax + 8]
+        mov dword ptr [g_ray + 24], ecx
+        mov eax, [esp + 20]
+        mov dword ptr [g_ray + 28], eax  // comprimento (float)
+        mov eax, [esp + 24]
+        mov dword ptr [g_ray + 32], eax  // flags
+        lock inc dword ptr [g_ray + 36]
+    done:
+        pop ecx
+        pop eax
+        jmp dword ptr [g_rayOrig]
+    }
+}
+void InstallRayHook() { Hook("raycast 623800", reinterpret_cast<void*>(0x00623800), reinterpret_cast<void*>(rayDetour), &g_rayOrig); }
+void LogRay() {
+    LONG n = InterlockedExchange(&g_ray.n, 0);
+    if (n) Log("raio: n=%ld ret=%08lX origem=(%.3f %.3f %.3f) dir=(%.3f %.3f %.3f) comp=%.3f flags=0x%lX", n, g_ray.ret,
+               g_ray.o[0], g_ray.o[1], g_ray.o[2], g_ray.d[0], g_ray.d[1], g_ray.d[2], g_ray.len, g_ray.flags);
+}
+
 void InstallCallCounters();
 void LogCallCounters();
 
@@ -282,6 +330,7 @@ void HookDevice(IDirect3DDevice9* dev) {
     if (!countersDone) {
         countersDone = true;
         InstallCallCounters();
+        InstallRayHook();
     }
     HookSlot(dev, 34, "Device::StretchRect", hkStretch, &oStretch);
     HookSlot(dev, 37, "Device::SetRenderTarget", hkSetRt, &oSetRt);
@@ -472,6 +521,7 @@ void OnPresent() {
         lastCc = GetTickCount();
         LogCallCounters();
         LogWatch();
+        LogRay();
     }
     if (Tracing()) {
         FlushDraws();
