@@ -210,7 +210,15 @@ void WatchKind() {
 
 void Request() { g_request = true; }
 
+void InstallCallCounters();
+void LogCallCounters();
+
 void HookDevice(IDirect3DDevice9* dev) {
+    static bool countersDone = false;
+    if (!countersDone) {
+        countersDone = true;
+        InstallCallCounters();
+    }
     HookSlot(dev, 34, "Device::StretchRect", hkStretch, &oStretch);
     HookSlot(dev, 37, "Device::SetRenderTarget", hkSetRt, &oSetRt);
     HookSlot(dev, 39, "Device::SetDepthStencilSurface", hkSetDs, &oSetDs);
@@ -344,8 +352,57 @@ void PickSample() {
     Log("pick: estado=%lu g=%08lX cena=%08lX +39c=%08lX +3a0=%08lX texto=\"%s\"", state, g, scene, a, b, name);
 }
 
+// ---------------------------------------------------------------- contadores de chamada (#39)
+// Detour "naked": soma 1 num contador e salta para o original, sem tocar em registradores nem na pilha.
+// Serve para descobrir qual rotina que escreve o campo de picking roda por quadro.
+struct CallCounter { DWORD addr; const char* name; volatile LONG n; void* orig; DWORD firstRet; };
+CallCounter g_cc[] = {
+    {0x0048F340, "48F340", 0, nullptr, 0}, {0x0048F3E0, "48F3E0", 0, nullptr, 0},
+    {0x004ECD10, "4ECD10", 0, nullptr, 0}, {0x004ECEB0, "4ECEB0", 0, nullptr, 0},
+    {0x004F31A0, "4F31A0", 0, nullptr, 0}, {0x004F3780, "4F3780", 0, nullptr, 0},
+    {0x004F3FC0, "4F3FC0", 0, nullptr, 0}, {0x005D1480, "5D1480", 0, nullptr, 0},
+};
+#define CC_DETOUR(I) \
+    __declspec(naked) void ccDetour##I() { \
+        __asm { lock inc dword ptr [g_cc + (I) * 20 + 8] } \
+        __asm { cmp dword ptr [g_cc + (I) * 20 + 16], 0 } \
+        __asm { jne skip } \
+        __asm { push eax } \
+        __asm { mov eax, [esp + 4] } \
+        __asm { mov dword ptr [g_cc + (I) * 20 + 16], eax } \
+        __asm { pop eax } \
+        __asm { skip: } \
+        __asm { jmp dword ptr [g_cc + (I) * 20 + 12] } \
+    }
+CC_DETOUR(0) CC_DETOUR(1) CC_DETOUR(2) CC_DETOUR(3) CC_DETOUR(4) CC_DETOUR(5) CC_DETOUR(6) CC_DETOUR(7)
+void (*const g_ccDetours[])() = {ccDetour0, ccDetour1, ccDetour2, ccDetour3, ccDetour4, ccDetour5, ccDetour6, ccDetour7};
+
+void InstallCallCounters() {
+    static_assert(sizeof(CallCounter) == 20, "CC_DETOUR assume 20 bytes");
+    for (int i = 0; i < 8; ++i) {
+        char nm[32];
+        snprintf(nm, sizeof(nm), "conta %s", g_cc[i].name);
+        Hook(nm, reinterpret_cast<void*>(g_cc[i].addr), reinterpret_cast<void*>(g_ccDetours[i]), &g_cc[i].orig);
+    }
+}
+
+void LogCallCounters() {
+    char line[300];
+    int len = 0;
+    for (int i = 0; i < 8; ++i) {
+        LONG n = InterlockedExchange(&g_cc[i].n, 0);
+        if (n) len += snprintf(line + len, sizeof(line) - len, " %s=%ld(ret %08lX)", g_cc[i].name, n, g_cc[i].firstRet);
+    }
+    if (len) Log("conta:%s", line);
+}
+
 void OnPresent() {
     PickSample();
+    static DWORD lastCc = 0;
+    if (GetTickCount() - lastCc >= 1000) {
+        lastCc = GetTickCount();
+        LogCallCounters();
+    }
     if (Tracing()) {
         FlushDraws();
         Log("tr: Present");
