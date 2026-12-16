@@ -155,7 +155,7 @@ Limites conhecidos: andar segue o mouse, não a cabeça (yaw do corpo pendente);
 
 ### Sessão no headset — observado (2026-12-15, ~1 min)
 
-`build/logs/shvr-5.1-mono-headset.log`. [relato] "Testei no headset, tudo certo."
+`build/logs/shvr-5.1-mono-headset.log`. [relato] "Testei no headset, tudo certo." A imagem em gameplay parece uma tela widescreen (esperado: FOV 16:9 do jogo, a alargar no estéreo).
 
 - O VDXR aceitou a camada de projeção com a mesma imagem nas duas vistas (sem `FALHA` nem recusa).
 - 72 Hz, período médio de 13,92 a 13,93 ms com a vista pela cabeça; ponte de 0,6 a 0,9 ms em média. Primeiro pico de `unwrap` de 11 ms ao carregar.
