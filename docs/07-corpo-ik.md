@@ -472,6 +472,24 @@ Código no branch; **não testado no jogo** (compilado, não instalado).
   - `corpo: chamadas=… mostrado=… partes-escondidas=… flags-mudaram=…` por segundo, com o modo `Game`.
 - **Chapéus:** na primeira sessão Frida o `top_hat` estava com `0xED`/`0xEF` em 1ª pessoa (bit `0x4` ligado, desenhado); na segunda, os dois chapéus com `0x8`. Num save com chapéu, esconder só a cabeça deixa o chapéu na câmera. `HideParts` aceita a lista (`chr_sherlock_head,top_hat,deerstalker_hat`); o padrão fica só com a cabeça até o usuário decidir.
 
+### Só os braços (`[Body] ArmsOnly=1`, decisão do usuário em 2026-12-16)
+
+O usuário prefere esconder o corpo e manter só os braços. Implementado; **não testado no jogo**.
+
+- Ossos mantidos: `upperarm`, `forearm`, `hand`, `finger*` e, com `KeepClavicles=1` (padrão), as clavículas. `bip01` e `root` ficam como estão (sem vértices).
+- Nos demais (pélvis, coluna, pescoço, cabeça, pernas, rosto), a base 3x3 da matriz `+0x154` vai a zero e a posição fica. Os vértices colapsam sobre a junta do próprio osso. Tronco, pernas e cabeça viram linhas sobre o esqueleto, com triângulos de área zero.
+- Quando:
+  - dentro da visibilidade (`0x4641E0`), depois do original, se o corpo vai ser desenhado (`+0x148` bit `0x4`);
+  - a primeira passada do `RenderFrame` guarda as matrizes e colapsa; a segunda (o outro olho) já as encontra colapsadas;
+  - as matrizes originais voltam no fim do `RenderFrame` (`body::EndFrame` em `OnRenderFrame`). A lógica do jogo (anexos, "olhar para", luz da cabeça) não vê a mudança. A luz `shadow_omni_light` usa a posição de `bip01 head`, que não muda.
+- Ordem dentro do desenho (observado em `0x446540`): para cada contexto, o método `+0xC` (visibilidade, retorno `0x44667E` → `0x46A2E0`) roda antes do `+0x8` (desenho). [hipótese] O skinning (`0x4B4720` → `0x460E40`) está dentro do `+0x8`; as contagens iguais de visibilidade e skinning por passada combinam com isso.
+- Risco:
+  - vértices com peso dividido entre um osso mantido e um colapsado (ombro, axila) esticam até a junta colapsada;
+  - com `KeepClavicles=1` aparecem pedaços do ombro;
+  - com `0`, o topo do braço estica até a base do pescoço.
+  - Julgar na tela.
+- Sem o hook do `RenderFrame` (prólogo não confere), as matrizes não voltam no fim do quadro. O jogo as refaz na atualização seguinte, e o colapso para depois do primeiro quadro: aparece o corpo inteiro sem cabeça.
+
 ## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
 
 No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação de andar (observado na tela na segunda sessão Frida). O que o jogo oferece (estática):

@@ -6,5 +6,7 @@
 namespace body {
 void Load(HMODULE self);  // [Body] do shvr.ini
 void Install();           // depois do SHA-1; confere o prologo e so hooka com Show=1
+// Fim do RenderFrame (todas as passadas): devolve as matrizes dos ossos colapsados ([Body] ArmsOnly).
+void EndFrame();
 void LogSecond();
 }  // namespace body

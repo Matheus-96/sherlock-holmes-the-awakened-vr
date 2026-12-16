@@ -53,6 +53,76 @@ bool g_ready = false;
 
 volatile LONG g_calls, g_shown, g_partsHidden, g_flagsChanged;
 
+// ---------------------------------------------------------------- so os bracos ([Body] ArmsOnly)
+// Ossos do ator em *(ator+0x520) (passo 0x1D8, nome em +0), contagem em +0x528; matriz final 3x4 em
+// +0x154 (base em +0x154..+0x177, posicao em +0x178), no espaco do modelo. O skinning (0x460E40 ->
+// 0x45E0C0) le essa matriz dentro de cada passada de RenderFrame, depois da visibilidade.
+// Nos ossos fora do braco, zerar a base e manter a posicao colapsa os vertices sobre a junta: tronco,
+// pernas e cabeca viram linhas sobre o esqueleto. A matriz original volta no fim do RenderFrame, e a
+// logica do jogo nao ve a mudanca. docs/07-corpo-ik.md.
+const int kBoneStride = 0x1D8;
+const int kMaxBones = 96;
+const int kMatrixFloats = 12;
+bool g_armsOnly = true;
+bool g_keepClavicles = true;
+
+const BYTE* g_bonesActor = nullptr;  // ator para o qual g_collapse foi montada
+const BYTE* g_bonesArray = nullptr;
+int g_collapse[kMaxBones];
+int g_collapseCount = 0;
+
+BYTE* g_collapsedActor = nullptr;  // matrizes colapsadas neste RenderFrame, a devolver
+float g_saved[kMaxBones][kMatrixFloats];
+LONG g_frame = 0, g_collapsedFrame = -1;
+volatile LONG g_collapsedBones;
+
+bool KeptBone(const char* name) {
+    static const char* const kArm[] = {" upperarm", " forearm", " hand", " finger"};
+    for (const char* k : kArm)
+        if (strstr(name, k)) return true;
+    if (g_keepClavicles && strstr(name, " clavicle")) return true;
+    return !strcmp(name, "bip01") || !strcmp(name, "root");  // sem vertices: ficam como estao
+}
+
+// Monta a lista de ossos a colapsar, uma vez por ator (ou quando o vetor de ossos muda).
+bool ResolveBones(BYTE* actor) {
+    const BYTE* bones = *reinterpret_cast<BYTE* const*>(actor + 0x520);
+    const int count = *reinterpret_cast<const int*>(actor + 0x528);
+    if (!bones || count <= 0 || count > kMaxBones) return false;
+    if (actor == g_bonesActor && bones == g_bonesArray) return g_collapseCount > 0;
+    g_bonesActor = actor;
+    g_bonesArray = bones;
+    g_collapseCount = 0;
+    int kept = 0;
+    for (int i = 0; i < count; ++i) {
+        char name[33];
+        strncpy_s(name, reinterpret_cast<const char*>(bones + i * kBoneStride), _TRUNCATE);
+        if (KeptBone(name)) ++kept;
+        else g_collapse[g_collapseCount++] = i;
+    }
+    Log("corpo: so os bracos: %d ossos colapsados, %d mantidos (clavicula %s)", g_collapseCount, kept,
+        g_keepClavicles ? "mantida" : "colapsada");
+    return g_collapseCount > 0;
+}
+
+// Dentro da visibilidade, com o corpo mostrado: a primeira passada do RenderFrame guarda e colapsa;
+// as seguintes (o outro olho) encontram tudo ja colapsado.
+void CollapseBones(BYTE* actor) {
+    if (!g_armsOnly) return;
+    if (g_collapsedActor && g_collapsedFrame == g_frame) return;
+    g_collapsedActor = nullptr;  // de um RenderFrame sem EndFrame: o jogo ja refez as matrizes
+    if (!ResolveBones(actor)) return;
+    BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+    for (int k = 0; k < g_collapseCount; ++k) {
+        float* m = reinterpret_cast<float*>(bones + g_collapse[k] * kBoneStride + 0x154);
+        memcpy(g_saved[k], m, sizeof(g_saved[k]));
+        memset(m, 0, 9 * sizeof(float));  // base 3x3; a posicao (m[9..11]) fica
+    }
+    g_collapsedActor = actor;
+    g_collapsedFrame = g_frame;
+    InterlockedExchangeAdd(&g_collapsedBones, g_collapseCount);
+}
+
 const char* ActorName(BYTE* actor) {
     using NameFn = const char*(__thiscall*)(BYTE*);
     __try {
@@ -148,6 +218,7 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
         for (int k = 0; k < hiddenCount; ++k)
             *reinterpret_cast<DWORD*>(parts + hidden[k] * kPartStride + 0xC) |= kShown;
         if (hiddenCount) InterlockedExchangeAdd(&g_partsHidden, hiddenCount);
+        if (*reinterpret_cast<const DWORD*>(actor + 0x148) & 0x4) CollapseBones(actor);  // vai ser desenhado
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     return result;
@@ -173,7 +244,24 @@ void Load(HMODULE self) {
         _strlwr_s(g_hideNames[g_hideNameCount]);  // o jogo guarda e compara os nomes em minusculas
         ++g_hideNameCount;
     }
-    Log("corpo: Show=%d HideParts=%d nomes", g_show, g_hideNameCount);
+    g_armsOnly = GetPrivateProfileIntA("Body", "ArmsOnly", 1, path) != 0;
+    g_keepClavicles = GetPrivateProfileIntA("Body", "KeepClavicles", 1, path) != 0;
+    Log("corpo: Show=%d HideParts=%d nomes ArmsOnly=%d KeepClavicles=%d", g_show, g_hideNameCount,
+        g_armsOnly, g_keepClavicles);
+}
+
+void EndFrame() {
+    ++g_frame;
+    BYTE* actor = g_collapsedActor;
+    if (!actor) return;
+    g_collapsedActor = nullptr;
+    __try {
+        BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+        if (bones != g_bonesArray) return;  // o vetor mudou dentro do quadro: nao escreve
+        for (int k = 0; k < g_collapseCount; ++k)
+            memcpy(bones + g_collapse[k] * kBoneStride + 0x154, g_saved[k], sizeof(g_saved[k]));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 void Install() {
@@ -192,9 +280,10 @@ void LogSecond() {
     const LONG shown = InterlockedExchange(&g_shown, 0);
     const LONG hidden = InterlockedExchange(&g_partsHidden, 0);
     const LONG changed = InterlockedExchange(&g_flagsChanged, 0);
+    const LONG collapsed = InterlockedExchange(&g_collapsedBones, 0);
     if (calls || changed)
-        Log("corpo: chamadas=%ld mostrado=%ld partes-escondidas=%ld flags-mudaram=%ld", calls, shown,
-            hidden, changed);
+        Log("corpo: chamadas=%ld mostrado=%ld partes-escondidas=%ld flags-mudaram=%ld ossos-colapsados=%ld",
+            calls, shown, hidden, changed, collapsed);
 }
 
 }  // namespace body
