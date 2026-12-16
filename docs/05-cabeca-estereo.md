@@ -128,6 +128,15 @@ Com `[Head] TestYawDeg=30`: carregar um save, ficar parado sem mexer o mouse, an
 - No log, `yawjogo` das linhas `cabeca:` fica parado com o mouse parado.
 - `vista: cabeca` em gameplay e `vista: painel (...)` nas telas.
 
+### Sessão com cabeça falsa — observado (2026-12-15, ~30 s, na tela)
+
+`build/logs/shvr-5.1-mono-tela.log`, `TestYawDeg=30`.
+
+- `vista: cabeca (fov 73.0 x 45.2 graus)` ao entrar em gameplay; nenhum `sem mundo no quadro`.
+- `yawjogo` ficou em 143,69 por 6 s com o mouse parado e só mudou junto com `rot=`: a vista não realimenta a entrada.
+- [relato] `W` anda em diagonal: o movimento segue o corpo, não a câmera. O yaw do corpo continua pendente.
+- `vista: painel (sem CamSet)` na saída pelo menu. **NÃO testado:** inventário (o usuário não abriu).
+
 ### Roteiro no headset
 
 `TestYawDeg=0` (o teste falso só vale sem headset). A imagem em gameplay é uma janela de cerca de 73° × 45° presa à cabeça, com preto em volta: é o FOV do jogo, e alargar vem com o estéreo.
