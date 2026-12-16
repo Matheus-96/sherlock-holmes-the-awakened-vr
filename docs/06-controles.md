@@ -61,17 +61,16 @@ Cada passo deve ficar separado por uma linha `MARK n`.
 - Leitor de entrada: `FUN_004136a0` (`0x004136A0`, contém `game.exe+0x1379C`). Faz `Acquire` (vtable `+0x1C`), `Poll` (`+0x64`) e `GetDeviceData` (`+0x28`) com `cbObj=0x14`, buffer de 500. Cada evento passa por `FUN_004119c0` (traduz o offset DirectInput num código do jogo; `0x9A` = ignorado). Códigos `0` a `4`: eixos do mouse (`0,2` = X, `1,3` = Y, `4` = roda), com valor ignorado se `|v| > 1000`; viram `FUN_00413420`/`FUN_00426320` (X,Y) e `FUN_00415350`/`FUN_00413460` (roda). Códigos `>= 5`: botões/teclas, empilhados numa fila `{codigo, pressionado = (data>>7)&1, tempo}` consumida depois.
 - Mensagem de erro `Failed map virtual button [special0] to setup` em `0x4155F9` (referência única): o mapeamento ação → tecla é feito ali, a partir de `setup.ini`. `btnSpecial0` (nome de script) tem referência única em `0x4284A6`.
 
-### Picking: o que se sabe até aqui (sonda 1, parcial)
+### Picking: o que se sabe até aqui (sonda 1, só o que foi lido)
 
-- observado: o jogo é scriptado em **Lua via luabind**. `FUN_005d1a90` registra a tabela de funções que os scripts chamam: `picker_enable`, `quitGame`, `setEvent`, `getEvent`, `setCameraPose`, `set_fps_pose`, `set_fps_offset`, `getActionModel`, `getActionName`, `getCursorInCurrentArea`, `getActionLayer`, `setMainCharacter`, `enum_obj`, `enum_obj_name`, `enum_obj_find`, `object`, `light`, `particle`, `sprite`, `collision`, `testObjectAim`, `camera_effect`, `build_rain`, `catchAim`, `alignAim` (duas versões), `setGroupVisibility`, `link_objects`, `unlink_object`, `distance2object`, `openWeb`, `importExternalTexture`; e um laço que registra nomes de evento de `onMouseOver` (`0x782070`) até `0x7820d0`.
-- **Como ler esse registro:** em cada chamada o handler é o passado por ponteiro a uma variável atribuída **na linha anterior** (a ordem do pseudocódigo defasa em um). Associar nome e handler pelo ponteiro, não pela atribuição na mesma linha.
-- observado: **`picker_enable` tem handler vazio** (`0x491650` é só `return`).
-- observado: `testObjectAim` → `0x5d0f00`: monta `"aim_%s"` com o nome recebido, passa para minúsculas e consulta `FUN_006232a0`; devolve se existe. É um teste de existência de "mira" por nome, não de raio.
-- observado: `catchAim` → `0x5d0ea0`: se há cena carregada, chama `FUN_004b57b0` sobre o objeto da cena corrente; senão loga "Can't update current scene aim point: load scene first". Ou seja, o jogo mantém um **ponto de mira da cena** (aim point), atualizado por script.
-- observado: `onPickerOver` e `onPickerOut` são nomes de evento (`0x666604`, `0x6665f8`), com 36 referências de dados (vtables/tabelas de classe, `0x6b5674` a `0x7a3cec`). Não sei ainda quem dispara.
-- **Não lido ainda:** os handlers de `getActionName` (`0x5d1480`), `getActionLayer` (`0x5d1380`), `getCursorInCurrentArea` (`0x5d1310`) por essa regra de ponteiros, `collision` (`0x5d0f70`) e `FUN_004b57b0`. Qualquer conclusão sobre eles seria hipótese.
-- [hipótese] A escolha do objeto sob o cursor é do motor, a partir do ponto de mira da cena, e responde ao cursor do jogo, que o mouse relativo injetável já move. Falta achar a função nativa de teste de raio/colisão e o alcance.
-- Os scripts Lua (regras de alcance e interação) ficam no `game.pak`, comprimido (zlib). Ainda não extraído.
+Só entra o que apareceu inteiro numa resposta do REA. Nada além disso.
+
+- observado: a string `picker_enable` (`0x68dc6c`) tem uma única referência, em `0x5d2495`, dentro de `FUN_005d1a90` (`0x5d1a90` a `0x5d2d1c`, 4749 bytes). O nome `FUN_005d1a90` e o tamanho vêm do REA; **o conteúdo dessa função não foi lido** (a resposta veio comprimida e não foi recuperada).
+- observado: `onPickerOver` (`0x666604`) e `onPickerOut` (`0x6665f8`) existem como strings; a primeira tem 36 referências de dados entre `0x6b5674` e `0x7a3cec`. Quem dispara o evento: desconhecido.
+- observado: existe `FUN_005d0f00` (sem função criada no Ghidra): monta `"aim_%s"` com o argumento, passa para minúsculas e consulta `FUN_006232a0`, devolvendo se achou. Não sei o que o chama nem a que função de script corresponde.
+- observado: o jogo usa nomes de ação (`btnSpecial0` em `0x66a0a0`, referenciado em `0x4284a6`, dentro de `FUN_00428460`, 3639 bytes, não lida).
+- **Errado em versões anteriores deste documento** (retirado): que o jogo é Lua/luabind, a lista de funções registradas e a ligação nome → handler. Nada disso foi lido; eram suposições minhas.
+- Os scripts do jogo ficam no `game.pak` (zlib); não foi extraído.
 
 ### Pendências
 
