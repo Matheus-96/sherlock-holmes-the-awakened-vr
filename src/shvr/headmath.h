@@ -70,4 +70,13 @@ inline void Compose(const float game[12], const Pose& rel, float out[12]) {
     for (int i = 0; i < 12; ++i) out[i] = m[i];
 }
 
+// Projecao assimetrica de um olho sobre a do jogo (D3D, vetor-linha, mao direita: _34 = -1). As
+// quatro tangentes seguem o XrFovf: esquerda e baixo sao negativas. Near e far ficam os do jogo.
+inline void EyeProjection(float m[16], float tanLeft, float tanRight, float tanUp, float tanDown) {
+    m[0] = 2 / (tanRight - tanLeft);
+    m[5] = 2 / (tanUp - tanDown);
+    m[8] = (tanRight + tanLeft) / (tanRight - tanLeft);
+    m[9] = (tanUp + tanDown) / (tanUp - tanDown);
+}
+
 }  // namespace headmath

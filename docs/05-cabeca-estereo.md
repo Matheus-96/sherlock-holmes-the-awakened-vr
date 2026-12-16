@@ -17,8 +17,8 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 
 - [hipótese] Para o estéreo, desenhar uma vez por olho, com um CamSet por olho antes, e um só Present no fim. Chamar RenderFrame duas vezes não basta: ela chama `BeginScene` (`0x43B010`) e o `EndScene` só vem em EndAndPresent. É preciso um `EndScene` entre as passadas, ou chamar as partes internas. O flush (onde [hipótese] está a interface 2D) também rodaria duas vezes. Falta provar no jogo que a segunda passada não avança animação nem partículas.
 - `0x4F4BF0` (reflexo) guarda o transform (`+0xEC`) em `+0x8C` antes de espelhar, e CamApply o restaura: um transform nosso sobrevive ao reflexo.
-- `0x4F3440` monta a projeção em `+0x19C` a cada CamSet. Com `+0x21C` ≠ 1 ela apenas copia a matriz de `+0x3D8`. [hipótese] Serve para impor a projeção assimétrica de cada olho.
-- Depois do CamSet, `0x4F3780` ainda chama `0x4F3270` e `0x4F3D70` com a câmera. [hipótese] Planos de culling; se forem, precisam ser refeitos por olho.
+- `0x4F3440` monta a projeção em `+0x19C` a cada CamSet. Com `+0x21C` ≠ 1 ela apenas copia a matriz de `+0x3D8`. [hipótese] Serve para impor a projeção assimétrica de cada olho. Corrigido abaixo em “Antes do estéreo”: a escrita é em `+0x19C`, refeita depois de cada `0x4F3440`.
+- Depois do CamSet, `0x4F3780` ainda chama `0x4F3270` e `0x4F3D70` com a câmera. [hipótese] Planos de culling; se forem, precisam ser refeitos por olho. Corrigido abaixo em “Antes do estéreo”.
 
 ## Orientação do jogador — análise estática
 
@@ -90,7 +90,7 @@ Log: `build/logs/shvr-5.1-sonda.log` (local). 11 marcas; saída com código 0. [
 - Conversa e cutscene: modo `Dialog` (2), com o blender ligado por ~7 s; CamSet continua.
 - 3ª pessoa: modo `3d` (10).
 
-**Cópia no começo do quadro** — observado no traço: depois do `Present` e antes do CamSet, o jogo faz `StretchRect` do backbuffer (1280x1024) para uma superfície própria, que não vira alvo de render no resto do quadro. [hipótese] É a imagem congelada do `Stillframe` ou uma textura lida no quadro seguinte; na segunda hipótese, o estéreo pode vazar a imagem de um olho no outro. Conferir registrando `SetTexture`.
+**Cópia no começo do quadro** — atribuída aqui ao jogo por engano: é a do próprio mod (ver “Antes do estéreo”).
 
 
 ## Cabeça em mono
@@ -162,3 +162,48 @@ Limites conhecidos: andar segue o mouse, não a cabeça (yaw do corpo pendente);
 - Conversa: painel (`modo`), e volta para a cabeça 0,17 s depois de o modo voltar a `Game`.
 - Telas sem CamSet foram para o painel, reposicionado à frente.
 - `F10` recentrou em gameplay.
+
+## Antes do estéreo
+
+Análise estática (REA/Ghidra, 2026-12-15) para as perguntas que decidem o desenho do estéreo. Tudo aqui é leitura de código; nada foi provado no jogo.
+
+### Câmera, projeção e FOV
+
+| Endereço | Leitura |
+|---|---|
+| `0x4F3010` | devolve o FOV horizontal em graus: 73 fixo, ou a variável `camera` do jogo (`camera_fov` na fonte 5) |
+| `0x4F35B0` (CamSet) | a cada chamada resolve o FOV (com zoom de `+0x224`), grava o transform em `+0xEC` e o copia para `+0x15C`; depois `0x4F3440` |
+| `0x4F30E0` | **só quando o FOV muda** (`+0x220`): refaz `+0x84`/`+0x88` (cotangentes, com o aspecto 16:9) e chama `0x441910` |
+| `0x441910` | escreve, no objeto em `+0x3D4`, os planos do frustum em espaço local (`+0x418`) e a projeção (`+0x3D8`) |
+| `0x4F3440` | copia `+0x3D8` para `+0x19C` (com `+0x21C` = 0) |
+| `0x4F2A60` → `0x441A60` | a cada CamSet, leva os planos do frustum para o mundo pela câmera |
+
+- A projeção por olho vai em `+0x19C`, sem mexer em `+0x3D8`: o CamSet seguinte recopia a do jogo, então nada vaza para o painel.
+- Escrever só depois do CamSet do update **não basta**: o reflexo (`0x4F4BF0`) e a restauração (CamApply `0x4F4DE0`) chamam `0x4F35B0` dentro de RenderFrame, o que roda `0x4F3440` de novo. [hipótese] Escrever na saída de `0x4F3440`, cujos únicos chamadores resolvidos são `0x4F30E0` e `0x4F35B0`; assim o reflexo também usa a projeção do olho. Na sessão no headset (`shvr-5.1-mono-headset.log`) não houve CamApply (0 por segundo, um CamSet por quadro): aquela área não tinha reflexo ativo.
+- [hipótese] Alargar o FOV é trocar o retorno de `0x4F3010` enquanto a vista segue a cabeça: projeção e frustum saem coerentes, e voltam aos 73° sozinhos. Como o vertical é o horizontal dividido por 16:9, cobrir o vertical do headset só pelo FOV pede um horizontal bem maior que o do olho (tan V ≈ 1,15 pede ≈ 128°).
+- [hipótese] Melhor: o aspecto não é fixo. `0x4F30E0` o lê de `*0x7DA298` (`+0x14`/`+0x18`), ou usa 1,25 quando o byte `0x7D3DB4` está ligado. Trocar o aspecto dentro dessa função (não o global) durante a vista pela cabeça cobre os dois eixos e reduz o que se desenha duas vezes. Ela só refaz quando o FOV muda, o que já acontece na troca entre cabeça e painel se o FOV também mudar.
+- Projeção do jogo: D3D, vetor-linha, mão direita (`_34` = −1), near 0,1. `headmath::EyeProjection` troca só `_11`, `_22`, `_31`, `_32` pelas quatro tangentes do `XrFovf`; o `headtest` confere as quatro bordas do FOV.
+
+### Culling
+
+- `0x4F3270` e `0x4F3D70` **não** montam o frustum. O primeiro chama um volume em `+0x228`; o segundo atualiza uma esfera em `+0x330` (raio `+0x3C0` = 0,2) e a visibilidade por setor (`+0x4FC`), durante o update.
+- `0x4F5ED0` → `0x4F6170`: travessia por portais que começa com um só plano, o da frente da câmera, e estreita pelo contorno de cada portal. [hipótese] Não depende do FOV, e os 6 cm entre os olhos são desprezíveis: a mesma visibilidade serve para os dois.
+- [hipótese] O que depende do FOV é o frustum em `+0x3D4`, coberto pelo FOV alargado.
+
+### Tempo na segunda passada
+
+- O relógio do jogo está em `*0x7DA268` e é avançado pelo laço principal, não pelo render. `0x40A9E0` só copia tempo e delta (`+0x18`/`+0x28`, `+0xA8`/`+0xB8`, `+0x148`/`+0x158`).
+- O render lê essa cópia em RenderWorld (`0x447CC0`, que a passa ao método `+0x48` da cena), RenderFlush (`0x4D4A30`) e RenderScene (`0x4AC3B0`).
+- [hipótese] Para a segunda passada não avançar nada por delta, zerar os três deltas durante ela. Duas alavancas: `0x40A9E0` já troca os deltas pelo argumento quando ele é ≥ 0 (um hook que passe 0 é a mais estreita), ou escrever em `*0x7DA268` e restaurar (pega também quem lê o global direto, como o trecho em `0x4ACF58`). Os leitores diretos dentro de RenderFrame ainda não foram classificados. Um relógio próprio em algum efeito escaparia das duas; conferir no jogo.
+- RenderFlush duas vezes: [hipótese] a interface 2D fica na mesma posição nos dois olhos (disparidade zero). Aceitável até a #40.
+
+### Cópia do backbuffer — é do mod (observado, 2026-12-15)
+
+O `StretchRect` do backbuffer visto entre o `Present` e o CamSet é o de `xr.cpp` (`Deliver`: backbuffer → superfície de entrega ao headset). O traço escreve `Present` antes de o mod entregar o quadro, o que o fazia parecer o começo do quadro seguinte.
+
+- Uma sonda para achar quem lia a “cópia do jogo” não registrou nada; um diagnóstico mostrou o `StretchRect` antes do `Present` real, com origem no backbuffer.
+- Com o runtime ativo (`xr: estagio` no log) a cópia aparece, inclusive no menu; no teste de menu sem headset (`xrGetSystem` falhou) não houve `copia:` nem linha de estágio. A sessão da sonda que originou a dúvida tinha a entrega ativa.
+
+Observado: a cópia do começo do quadro é do mod. **Não verificado:** leitura cruzada entre os olhos. Com duas passadas, vaza tudo o que o jogo amostrar antes de ser produzido naquela passada: a cópia da cena dentro de RenderWorld e os alvos do pós-processo são refeitos ali, mas RenderReflect e RenderScene rodam antes. Nenhuma sessão até aqui teve água, vidro ou espelho ativo; incluir uma área assim no roteiro do estéreo no headset. A sonda foi removida.
+
+A sessão em gameplay desta rodada (`build/logs/shvr-5.1-estereo-jogo.log`) não mostrou outra novidade: as telas 2D e a 3ª pessoa foram para o painel e voltaram para a cabeça.
