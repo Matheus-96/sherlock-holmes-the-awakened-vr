@@ -599,6 +599,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* d, const RECT* s, const RE
     probe::OnPresent();
     xr::OnPresent(d, head::EndFrame());
     HRESULT hr = oPresent(d, s, dst, w, r);
+    probe::AfterPresent();
     LimitFps();  // depois do Present: o proximo quadro (e a pose dele) comeca o mais tarde possivel
     static HRESULT last = S_OK;
     if (hr != last) Log("Present -> 0x%08lx", last = hr);

@@ -72,6 +72,23 @@ int main() {
     rel = Relative(head, yaw, ref);
     Check("frente da referencia", rel.p, fwd, 3);
 
+    // projecao do jogo medida em gameplay (cam+0x19C): 73 x 45,2 graus, near 0,1
+    float proj[16] = {1.35142f, 0, 0, 0, 0, 2.40253f, 0, 0, 0, 0, -1.00007f, -1, 0, 0, -0.100007f, 0};
+    const float tl = std::tan(-52 * kDeg), tr = std::tan(42 * kDeg);
+    const float tu = std::tan(44 * kDeg), td = std::tan(-50 * kDeg);
+    EyeProjection(proj, tl, tr, tu, td);
+    // um ponto em cada borda do FOV, a 2 m, tem de cair em -1 ou 1 da tela
+    const float edges[4][2] = {{tl, 0}, {tr, 0}, {0, tu}, {0, td}};
+    const float ndc[4] = {-1, 1, 1, -1};
+    for (int e = 0; e < 4; ++e) {
+        const float v[4] = {2 * edges[e][0], 2 * edges[e][1], -2, 1};
+        float clip[4] = {0, 0, 0, 0};
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) clip[i] += v[j] * proj[4 * j + i];
+        const float got = clip[e / 2] / clip[3];
+        Check("borda do FOV do olho", &got, &ndc[e], 1);
+    }
+
     std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
     return g_failed != 0;
 }

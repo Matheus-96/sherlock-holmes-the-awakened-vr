@@ -22,6 +22,15 @@ float g_lastBlock[16];
 UINT g_lastReg = ~0u;
 const BYTE* g_cam = nullptr;
 
+// Copia do backbuffer que o jogo faz no comeco do quadro: quem a le decide se um olho vaza no outro.
+bool g_frameStart = false;  // entre o Present e o primeiro BeginScene
+IDirect3DSurface9* g_copySurf = nullptr;  // so para comparar ponteiros, sem referencia
+IDirect3DBaseTexture9* g_copyTex = nullptr;
+struct CopyUse {
+    long made, sampled, stretched, afterWorld;
+    DWORD stage;
+} g_copy;
+
 // o que o quadro atual contem
 struct Kind {
     long cam, frame, world, scene, draws;
@@ -68,6 +77,7 @@ void LogSurface(const char* what, DWORD index, IDirect3DSurface9* s) {
 using Dev = IDirect3DDevice9*;
 HRESULT(STDMETHODCALLTYPE* oStretch)(Dev, IDirect3DSurface9*, const RECT*, IDirect3DSurface9*,
                                      const RECT*, D3DTEXTUREFILTERTYPE);
+HRESULT(STDMETHODCALLTYPE* oSetTexture)(Dev, DWORD, IDirect3DBaseTexture9*);
 HRESULT(STDMETHODCALLTYPE* oSetRt)(Dev, DWORD, IDirect3DSurface9*);
 HRESULT(STDMETHODCALLTYPE* oSetDs)(Dev, IDirect3DSurface9*);
 HRESULT(STDMETHODCALLTYPE* oBegin)(Dev);
@@ -87,8 +97,37 @@ void CountDraw(UINT prims) {
     g_prims += prims;
 }
 
+void WatchCopy(Dev d, IDirect3DSurface9* src, IDirect3DSurface9* dst) {
+    IDirect3DSurface9* back = nullptr;
+    if (FAILED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
+    back->Release();
+    if (src != back || !dst) return;
+    ++g_copy.made;
+    if (dst == g_copySurf) return;
+    g_copySurf = dst;
+    IDirect3DTexture9* tex = nullptr;
+    const HRESULT hr = dst->GetContainer(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&tex));
+    g_copyTex = SUCCEEDED(hr) ? tex : nullptr;
+    if (g_copyTex) tex->Release();
+    Log("copia: destino=%p textura=%p (GetContainer 0x%08lx)", dst, g_copyTex, hr);
+}
+
+HRESULT STDMETHODCALLTYPE hkSetTexture(Dev d, DWORD stage, IDirect3DBaseTexture9* tex) {
+    if (tex && tex == g_copyTex) {
+        ++g_copy.sampled;
+        g_copy.stage = stage;
+        if (g_now.world) ++g_copy.afterWorld;
+    }
+    return oSetTexture(d, stage, tex);
+}
+
 HRESULT STDMETHODCALLTYPE hkStretch(Dev d, IDirect3DSurface9* src, const RECT* sr, IDirect3DSurface9* dst,
                                     const RECT* dr, D3DTEXTUREFILTERTYPE f) {
+    if (g_copySurf && src == g_copySurf) {
+        ++g_copy.stretched;
+        if (g_now.world) ++g_copy.afterWorld;
+    }
+    if (g_frameStart) WatchCopy(d, src, dst);
     if (Tracing()) {
         FlushDraws();
         LogSurface("StretchRect de", 0, src);
@@ -111,6 +150,7 @@ HRESULT STDMETHODCALLTYPE hkSetDs(Dev d, IDirect3DSurface9* s) {
     return oSetDs(d, s);
 }
 HRESULT STDMETHODCALLTYPE hkBegin(Dev d) {
+    g_frameStart = false;
     if (Tracing()) {
         FlushDraws();
         Log("tr: BeginScene");
@@ -161,6 +201,35 @@ HRESULT STDMETHODCALLTYPE hkDrawIndexedUp(Dev d, D3DPRIMITIVETYPE t, UINT minInd
 template <typename T>
 void HookSlot(IDirect3DDevice9* dev, int slot, const char* name, void* detour, T* original) {
     Hook(name, (*reinterpret_cast<void***>(dev))[slot], detour, reinterpret_cast<void**>(original));
+}
+
+// Linha "copia:" quando a copia passa a ser lida ou deixa de ser, e a cada 2 s enquanto e lida.
+void ReportCopy() {
+    static CopyUse sum{};
+    static bool lastRead = false;
+    static ULONGLONG since = 0;
+    static int lines = 0;
+    sum.made += g_copy.made;
+    sum.sampled += g_copy.sampled;
+    sum.stretched += g_copy.stretched;
+    sum.afterWorld += g_copy.afterWorld;
+    if (g_copy.sampled) sum.stage = g_copy.stage;
+    const bool read = g_copy.sampled || g_copy.stretched;
+    g_copy = CopyUse{};
+    const ULONGLONG now = GetTickCount64();
+    if (read == lastRead && now - since < (read ? 2000u : 10000u)) return;
+    if (lines >= 300 || (!sum.made && !sum.sampled && !sum.stretched)) return;
+    ++lines;
+    int mode = -1;
+    __try {
+        mode = *reinterpret_cast<const int*>(0x007DA1B8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    Log("copia: lendo=%d modo=%d feitas=%ld SetTexture=%ld (estagio %lu) StretchRect=%ld depois_do_mundo=%ld",
+        read, mode, sum.made, sum.sampled, sum.stage, sum.stretched, sum.afterWorld);
+    lastRead = read;
+    since = now;
+    sum = CopyUse{};
 }
 
 // Linha "tipo:" quando muda o que o quadro contem, com quantos quadros durou o tipo anterior.
@@ -218,6 +287,7 @@ void HookDevice(IDirect3DDevice9* dev) {
     HookSlot(dev, 42, "Device::EndScene", hkEnd, &oEnd);
     HookSlot(dev, 43, "Device::Clear", hkClear, &oClear);
     HookSlot(dev, 47, "Device::SetViewport", hkViewport, &oViewport);
+    HookSlot(dev, 65, "Device::SetTexture", hkSetTexture, &oSetTexture);
     HookSlot(dev, 81, "Device::DrawPrimitive", hkDraw, &oDraw);
     HookSlot(dev, 82, "Device::DrawIndexedPrimitive", hkDrawIndexed, &oDrawIndexed);
     HookSlot(dev, 83, "Device::DrawPrimitiveUP", hkDrawUp, &oDrawUp);
@@ -277,7 +347,10 @@ void OnPresent() {
         g_draws = g_prims = g_views = g_projs = 0;
         Log("tr: inicio (%d quadros)", kTraceFrames);
     }
+    ReportCopy();  // antes de WatchKind, que zera o que o quadro contem
     WatchKind();
 }
+
+void AfterPresent() { g_frameStart = true; }
 
 }  // namespace probe
