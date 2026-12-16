@@ -394,6 +394,51 @@ if ((DAT_007DA1AC & 0x40) == 0
   - por que a visibilidade e o skinning rodam duas vezes por quadro em 1ª pessoa ([hipótese] duas passadas de render: sombra ou reflexo);
   - a lanterna em `fps`: a parte `fonar` ficou `0x0` nesta sessão, sem lanterna acesa.
 
+## Implementação: corpo em 1ª pessoa (`body.cpp`, 2026-12-16)
+
+Código no branch; **não testado no jogo** (compilado, não instalado).
+
+- Hook em `0x4641E0`, instalado só com `[Body] Show=1` no `shvr.ini` (padrão 0). Com a chave desligada o mod não toca esse endereço, e o Frida pode usá-lo.
+- Prólogo conferido antes de hookar: `83 EC 70 53 55 8B 6C 24 7C 8B 85 48 01 00 00 56`, instruções inteiras sem endereço relativo (observado). Se não conferir: linha no log e o jogo segue sem o recurso.
+- Convenção (observado na assembly):
+  - o único argumento é o ator, na pilha (`ret 4`);
+  - ECX não é lido antes de ser escrito;
+  - EBX/EBP/ESI/EDI são preservados;
+  - os chamadores (`0x46A2FC`, `0x465C00`) testam só AL. O detour é uma função `__stdcall` comum que devolve o EAX do original sem mexer.
+- Regra, igual à do `probe54b_force3.js`. Só age para o ator com `+0x148` bit `0x20000`, no modo `Game` (`0x7DA1B8 == 1`), com `DAT_007DA1AC` bit `0x20` ligado:
+  1. apaga o bit `0x20`;
+  2. apaga o bit `0x4` das partes de `[Body] HideParts` (padrão `chr_sherlock_head`) que estão com ele;
+  3. chama o original;
+  4. devolve o bit `0x20` só se `DAT_007DA1AC` ainda tem o valor escrito (senão conta em `flags-mudaram`), e o bit `0x4` só das partes que ele mesmo apagou.
+- A parte é achada **pelo nome**, como faz `element_hide`, e não pelo índice fixo 1 (observado):
+  - `0x46D9D0` (`element_hide`) → `0x462480(EAX = ator, ECX = nome)` → `0x462580(índice, ator, 0)`;
+  - modelo `*(ator+0x4BC)`; recurso em `+0xC`, carregado com `+0x90` bit `0x2`; objeto `*(modelo+0xC)`;
+  - elementos em `objeto+0x40`, passo `0x420`, nome em `+0`, contagem em `+0x48`. Nomes em minúsculas (`0x462480` passa o nome por `_strlwr` antes de comparar);
+  - o índice do elemento é o da parte: `0x462580` indexa `ator+0x6C0 + i*0x3DC` com ele. O bit `0x4` de `parte+0xC` é o que `element_show` liga e `element_hide` limpa.
+  - Assim, outro personagem principal (o Watson, [hipótese]) mostra o corpo sem esconder nada por engano, e o log diz que o nome não foi achado.
+- Log:
+  - `corpo: ator … "nome" partes=N elementos=N; chr_sherlock_head=1` uma vez por ator ou modelo;
+  - `corpo: chamadas=… mostrado=… partes-escondidas=… flags-mudaram=…` por segundo, com o modo `Game`.
+- **Chapéus:** na primeira sessão Frida o `top_hat` estava com `0xED`/`0xEF` em 1ª pessoa (bit `0x4` ligado, desenhado); na segunda, os dois chapéus com `0x8`. Num save com chapéu, esconder só a cabeça deixa o chapéu na câmera. `HideParts` aceita a lista (`chr_sherlock_head,top_hat,deerstalker_hat`); o padrão fica só com a cabeça até o usuário decidir.
+
+## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
+
+No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação de andar (observado na tela na segunda sessão Frida). O que o jogo oferece (estática):
+
+- Animações: o `chr_sherlock.amap` só tem o conjunto `_2d` (`stay`, `walk`, `run`, `turn_l/r`, `blending`), que o modo `auto`/`3d` toca. Não há anim própria de 1ª pessoa (observado nos dados).
+- Animador do personagem: `CharacterAnimator` com estados `AC_STANCE`, `AC_MOVEMENT`, `AC_DIRECTION`, `AC_ACTION` e `AC_LOOK` (mensagens `invalid animation state AC_…`, `0x67D690`…). Também tem log próprio (`character_animator_log`, `Character [%s] animator : (%s)->(%s)`). As regras de animação vêm de arquivos `.amap`/regras (`AnimCtrlRulesManager`). [hipótese] O modo `auto` anda mudando `AC_MOVEMENT`; o `fps` não muda.
+- Passo do `fps`: `0x5898B0` lê `fps_walk_step_length` (1,0), `fps_run_step_length` (1,5) e `fps_crouch_step_length` (0,5) da seção `character` da configuração (observado; padrões entre parênteses). [hipótese] É a cadência do balanço da câmera ou dos passos em `fps`.
+- Fábrica de controladores: `0x580FF0`, tipos 0–6. Os tipos 1 e 5 têm o mesmo tamanho (`0x20C`), com vtables `0x68972C` e `0x689704`; o tipo 6 é o barco (`BoatAnimator`). [hipótese] Esses objetos guardam a configuração serializada (o método `+4` lê de um `DataStream`), não o controlador do ator. O controlador em `ator+0x4C4` e o tipo que ele devolve (1 em `fps`) a sonda lê nos dois modos.
+
+| Opção | Como | Custo | Risco |
+|---|---|---|---|
+| A. Deixar como está | pernas paradas, em pé, deslizando com o ator | nenhum | estranho ao olhar para baixo andando |
+| B. Esconder as pernas | anular a matriz no mundo (`+0x154`) de coxas, canelas, pés e dedos dos pés (8 ossos) depois de `0x4FEE80` e antes do primeiro `0x460E40`. Escrever a pose local depois do laço não adianta: a próxima atualização remistura `+0x104`. As coxas são filhas de `spine`, nenhum braço depende delas | baixo | vértices com peso dividido entre `pelvis` e coxa esticam; o quadril fica cortado |
+| C. Tocar a anim de andar do `3d` | pôr o animador no estado de andar enquanto o ator se move. Precisa achar o setter de `AC_MOVEMENT` e quem o chama no modo `auto`, ou trocar o controlador (o `switch_gameplay` do Lua refaz o núcleo do jogo, pesado) | médio a alto (mais RE) | a anim pode trazer root motion e brigar com o movimento do `fps`; ajustar a velocidade da anim à do ator; os braços passam a balançar com a anim (a IK sobrescreve) |
+| D. IK nas pernas | ciclo de passo procedural (pés plantados, passo pelo deslocamento do ator, IK de 2 ossos coxa/canela, o mesmo código da IK de braço) | alto | parece mecânico se o ciclo for simples |
+
+Decisão do usuário. B e D dependem da ordem `0x4FEE80` → `0x460E40`, que a terceira sessão Frida confere.
+
 ## Sonda proposta (não construída; superada pelas sessões Frida, mantida como histórico)
 
 Primeiro só log; as chaves B–D abaixo mudam o jogo e ficam desligadas até alguém apertar. **B caiu**: o corpo já tem o bit `0x4` em 1ª pessoa, sem aparecer.
