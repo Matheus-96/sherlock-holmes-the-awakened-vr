@@ -229,7 +229,7 @@ A sessão em gameplay desta rodada (`build/logs/shvr-5.1-estereo-jogo.log`) não
 - `headtest`: composição do olho e frustum contendo as bordas dos dois olhos.
 - Menu (`Mode=1`, `TestTwoPasses=1`): hooks `MH_OK`, as duas metades completas (com texto e cursor), 72 fps, saída pelo fechamento da janela.
 - Gameplay (`Mode=1`, `TestYawDeg=30`, save carregado por mouse sintético): passadas de 0,5 a 2,7 ms cada, imagem no monitor sem defeito visível (`build/logs/shvr-5.1-estereo-tela-agente.log`).
-- **Em aberto:** nessa sessão o `rot=` do controller (e o `yawjogo`) mudou bastante entre amostras. Não se sabe se foi mouse ou a vista se realimentando (no mono o `yawjogo` ficava parado).
+- Sem realimentação da vista: depois de entrar em gameplay, `rot=` e `yawjogo` ficaram parados por 13 s (22:45:52 a 22:46:05) com o estéreo ativo. Depois variaram, inclusive em pitch; [hipótese] mouse.
 - **NÃO verificado:** a diferença entre os olhos em gameplay (nenhum BMP tirado lá), água/vidro/espelho, partículas na segunda passada, headset.
 
 ### Roteiro no headset
