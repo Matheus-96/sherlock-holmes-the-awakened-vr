@@ -15,7 +15,7 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 | `0x447F30` | RenderFlush | descarrega o que foi acumulado |
 | `0x43B0A0` | EndAndPresent | `EndScene` + `Present` |
 
-- [hipótese] Para o estéreo, chamar RenderFrame uma vez por olho, com um CamSet por olho antes, e um só Present no fim. Falta provar no jogo que a segunda chamada não avança animação nem partículas.
+- [hipótese] Para o estéreo, desenhar uma vez por olho, com um CamSet por olho antes, e um só Present no fim. Chamar RenderFrame duas vezes não basta: ela chama `BeginScene` (`0x43B010`) e o `EndScene` só vem em EndAndPresent. É preciso um `EndScene` entre as passadas, ou chamar as partes internas. O flush (onde [hipótese] está a interface 2D) também rodaria duas vezes. Falta provar no jogo que a segunda passada não avança animação nem partículas.
 - `0x4F4BF0` (reflexo) guarda o transform (`+0xEC`) em `+0x8C` antes de espelhar, e CamApply o restaura: um transform nosso sobrevive ao reflexo.
 - `0x4F3440` monta a projeção em `+0x19C` a cada CamSet. Com `+0x21C` ≠ 1 ela apenas copia a matriz de `+0x3D8`. [hipótese] Serve para impor a projeção assimétrica de cada olho.
 - Depois do CamSet, `0x4F3780` ainda chama `0x4F3270` e `0x4F3D70` com a câmera. [hipótese] Planos de culling; se forem, precisam ser refeitos por olho.
@@ -28,7 +28,7 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 
 `src/shvr/probe.cpp`, só log. O jogo não muda.
 
-- `F11` (além da marca) traça os 2 quadros seguintes: linhas `tr:` com as funções acima, alvos, clears, viewports, desenhos agregados, matrizes da câmera e até 60 blocos de constantes de vertex shader por quadro.
+- `F11` (além da marca) traça os 2 quadros seguintes: linhas `tr:` com as funções acima, alvos, clears, viewports, desenhos agregados, matrizes da câmera (na entrada de RenderWorld) e até 16 blocos de constantes de vertex shader por fase.
 - Linha `tipo:` sempre que muda o que o quadro contém (CamSet, RenderFrame, RenderWorld, reflexo, modo, blender). Serve para escolher um sinal de tela 2D.
 - A linha `jogo:` ganhou `rot=` (quaternion do controller).
 
@@ -36,6 +36,7 @@ Confiança: **observado** (medido nesta máquina) / **[hipótese]**. Endereços 
 
 - Os 10 hooks novos de função do jogo e de desenho entraram (`MH_OK`); saída com código 0.
 - Ordem do quadro no menu: `RenderFrame` (`ret=0x43096B`) → `BeginScene` → 2 `Clear` → `RenderFlush` → 5 desenhos → `EndAndPresent` → `EndScene` → `Present`. Sem RenderWorld (não há câmera no menu).
+- Numa de três execuções o jogo parou de apresentar ~6 s depois de abrir (0 fps até ser encerrado à força), antes de qualquer F11; a repetição com o jogo em foco ficou em 75 fps. Mesmo sintoma da 4.2, anterior à sonda. [hipótese] Perda de foco em tela cheia.
 
 ### Roteiro em gameplay (na tela; headset não é necessário)
 

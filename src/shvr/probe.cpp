@@ -12,12 +12,14 @@ namespace probe {
 namespace {
 
 const DWORD kPerFrameCamSet = 0x004F3A1F;  // retorno do CamSet do update por quadro
-const int kTraceFrames = 2, kMaxMatrixBlocks = 60, kMaxKindLines = 2000;
+const int kTraceFrames = 2, kMaxBlocksPerPhase = 16, kMaxKindLinesPerSecond = 10;
 
 std::atomic<bool> g_request{false};
 int g_frames = 0;  // quadros que faltam tracar
 long g_draws = 0, g_prims = 0, g_views = 0, g_projs = 0;  // desde a ultima linha do traco
-int g_blocks = 0;  // blocos de constantes ja escritos no quadro
+int g_blocks = 0;  // blocos de constantes ja escritos na fase atual (desde a ultima funcao do jogo)
+float g_lastBlock[16];
+UINT g_lastReg = ~0u;
 const BYTE* g_cam = nullptr;
 
 // o que o quadro atual contem
@@ -167,8 +169,9 @@ void WatchKind() {
     static int lastMode = -1;
     static DWORD lastBlend = 0;
     static long run = 0;
-    static ULONGLONG since = 0;
+    static ULONGLONG since = 0, window = 0;
     static int lines = 0;
+    static long suppressed = 0;
     int mode = -1;
     DWORD flags = 0;
     __try {
@@ -178,9 +181,16 @@ void WatchKind() {
     }
     const ULONGLONG now = GetTickCount64();
     const bool changed = !g_now.cam != !last.cam || !g_now.frame != !last.frame ||
-                         !g_now.world != !last.world || !g_now.scene != !last.scene || mode != lastMode ||
-                         (flags & 0x10) != lastBlend;
-    if (changed && lines < kMaxKindLines) {
+                         !g_now.world != !last.world || mode != lastMode || (flags & 0x10) != lastBlend;
+    // o reflexo fica fora da condicao (pode alternar a cada quadro); o limite e por segundo
+    if (now - window >= 1000) {
+        if (suppressed) Log("tipo: %ld trocas suprimidas", suppressed);
+        window = now;
+        lines = 0;
+        suppressed = 0;
+    }
+    if (changed && lines >= kMaxKindLinesPerSecond) ++suppressed;
+    if (changed && lines < kMaxKindLinesPerSecond) {
         ++lines;
         Log("tipo: cam=%ld render=%ld mundo=%ld reflexo=%ld desenhos=%ld modo=%d blender=%d "
             "(anterior: %ld quadros, %llu ms)",
@@ -221,6 +231,10 @@ void Event(const char* name, DWORD eax, DWORD ret) {
     if (!Tracing()) return;
     FlushDraws();
     Log("tr: %s eax=%08lx ret=%08lx", name, eax, ret);
+    g_blocks = 0;
+    g_lastReg = ~0u;
+    // aqui o CamSet deste quadro ja rodou e o reflexo ja restaurou a camera
+    if (!strcmp(name, "RenderWorld")) LogCamera();
 }
 
 void CamSet(const BYTE* cam, DWORD ret) {
@@ -234,7 +248,11 @@ void CamSet(const BYTE* cam, DWORD ret) {
 }
 
 void VsConstants(UINT reg, const float* v, UINT count) {
-    if (!Tracing() || !v || count < 3 || g_blocks >= kMaxMatrixBlocks) return;
+    if (!Tracing() || !v || count < 3 || g_blocks >= kMaxBlocksPerPhase) return;
+    const size_t bytes = (count < 4 ? count * 4 : 16) * sizeof(float);
+    if (reg == g_lastReg && !memcmp(v, g_lastBlock, bytes)) return;
+    g_lastReg = reg;
+    memcpy(g_lastBlock, v, bytes);
     ++g_blocks;
     FlushDraws();
     char what[32];
@@ -252,14 +270,12 @@ void OnPresent() {
     if (Tracing()) {
         FlushDraws();
         Log("tr: Present");
-        g_blocks = 0;
         if (--g_frames == 0) Log("tr: fim");
     } else if (g_request.exchange(false)) {
         g_frames = kTraceFrames;
         g_blocks = 0;
         g_draws = g_prims = g_views = g_projs = 0;
         Log("tr: inicio (%d quadros)", kTraceFrames);
-        LogCamera();
     }
     WatchKind();
 }
