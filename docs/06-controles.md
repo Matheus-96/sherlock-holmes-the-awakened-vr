@@ -110,3 +110,21 @@ Sessão do usuário, `shvr.log` com 1528 linhas. Passos 6 (diálogo) e 8 (puzzle
 - Tela de digitação (WM_CHAR vs DIK): reroteirizar com o nome do save ou outro campo de texto.
 - Diálogo (escolha de resposta): não coberto.
 - Onde fica a tabela de teclas do jogo e quais ações o jogo lê (ver 6.2).
+
+## Resultados da sonda de runtime do picking (sessão de 2026-12-15, 23:31 a 23:34, no monitor, sem headset)
+
+`probe.cpp` (`PickSample`, linhas `pick:`) replica a leitura de `0x5d1480`: global `0x7da260` → índice `+0x1c` na tabela `+0x10` → handle resolvido por `0x43c970` → objeto → índice `+0x3b0` na tabela `+0x3b8` → cena → campos `+0x39c` e `+0x3a0`. Roteiro do usuário: parede vazia, item de longe e de perto, porta de longe e de perto, bordas da tela, interagir; mais dois `F11` extras.
+
+### Observado
+
+- **A cadeia de ponteiros está certa.** `estado=1` o tempo todo em gameplay; a cena é `0794BF38`, o **mesmo** endereço da câmera (`cam: 0794BF38` nas linhas por segundo). O global `0x7da260` valia `047B0EC0`. Antes de carregar o save, `estado=0`.
+- **`+0x39c` e `+0x3a0` sempre têm o mesmo valor** e é um **inteiro, não texto** (`texto=""`): `0` quando nada está sob a mira, `0x10D` num alvo e `0xA9` noutro. Alterna entre 0 e o valor conforme a mira entra e sai do objeto (várias vezes por passo, com a vista em movimento).
+- Valores por passo (os `MARK` do usuário): `0x10D` nos passos do item (23:32:02 a 23:32:27, e de novo às 23:33:37); `0xA9` nos passos da porta (23:32:49 a 23:33:03, e às 23:33:53). Sem mira em nenhum alvo (parede) o valor ficou 0.
+- Nos 27 s do passo do item e nos 8 s do passo da porta, o primeiro `pick:` não nulo só aparece **depois que o usuário se aproximou**: a diferença em que o alvo entra em jogo é de alcance, não de mira. O log não tem a distância; só a posição da câmera por segundo (`cam:`), por exemplo `(-9.87, -0.33, 58.62)` no instante da primeira detecção do item (23:32:02).
+- Durante a interação (23:33:05 a 23:33:32) o valor ficou em `0xA9`, sem mudança.
+- Mapeamento do id para objeto (`10D` item, `A9` porta) é **inferido pelo tempo dos passos**, não confirmado por nome.
+
+### Consequências [hipótese]
+
+- O resultado do picking é **um inteiro (id do objeto) em `cena + 0x3a0`**, atualizado todo quadro pelo motor a partir da mira. A mão pode ler esse campo para saber o que está sob a mira, e o jogo já usa a mira central; para a mão apontar, a mira do jogo precisa ser movida para onde a mão aponta, ou o picking precisa partir do raio da mão (ainda não achada a função que o calcula).
+- **Falta:** o alcance numérico (`action_distance`), a função que escreve `+0x3a0` por quadro (`FUN_004f3780` e vizinhas) e se ela usa a câmera ou um raio.
