@@ -61,16 +61,18 @@ Cada passo deve ficar separado por uma linha `MARK n`.
 - Leitor de entrada: `FUN_004136a0` (`0x004136A0`, contém `game.exe+0x1379C`). Faz `Acquire` (vtable `+0x1C`), `Poll` (`+0x64`) e `GetDeviceData` (`+0x28`) com `cbObj=0x14`, buffer de 500. Cada evento passa por `FUN_004119c0` (traduz o offset DirectInput num código do jogo; `0x9A` = ignorado). Códigos `0` a `4`: eixos do mouse (`0,2` = X, `1,3` = Y, `4` = roda), com valor ignorado se `|v| > 1000`; viram `FUN_00413420`/`FUN_00426320` (X,Y) e `FUN_00415350`/`FUN_00413460` (roda). Códigos `>= 5`: botões/teclas, empilhados numa fila `{codigo, pressionado = (data>>7)&1, tempo}` consumida depois.
 - Mensagem de erro `Failed map virtual button [special0] to setup` em `0x4155F9` (referência única): o mapeamento ação → tecla é feito ali, a partir de `setup.ini`. `btnSpecial0` (nome de script) tem referência única em `0x4284A6`.
 
-### Picking: o que se sabe até aqui (sonda 1, só o que foi lido)
+### Scripts do jogo e como a interação funciona (sonda 1)
 
-Só entra o que apareceu inteiro numa resposta do REA. Nada além disso.
-
-- observado: a string `picker_enable` (`0x68dc6c`) tem uma única referência, em `0x5d2495`, dentro de `FUN_005d1a90` (`0x5d1a90` a `0x5d2d1c`, 4749 bytes). O nome `FUN_005d1a90` e o tamanho vêm do REA; **o conteúdo dessa função não foi lido** (a resposta veio comprimida e não foi recuperada).
-- observado: `onPickerOver` (`0x666604`) e `onPickerOut` (`0x6665f8`) existem como strings; a primeira tem 36 referências de dados entre `0x6b5674` e `0x7a3cec`. Quem dispara o evento: desconhecido.
-- observado: existe `FUN_005d0f00` (sem função criada no Ghidra): monta `"aim_%s"` com o argumento, passa para minúsculas e consulta `FUN_006232a0`, devolvendo se achou. Não sei o que o chama nem a que função de script corresponde.
-- observado: o jogo usa nomes de ação (`btnSpecial0` em `0x66a0a0`, referenciado em `0x4284a6`, dentro de `FUN_00428460`, 3639 bytes, não lida).
-- **Errado em versões anteriores deste documento** (retirado): que o jogo é Lua/luabind, a lista de funções registradas e a ligação nome → handler. Nada disso foi lido; eram suposições minhas.
-- Os scripts do jogo ficam no `game.pak` (zlib); não foi extraído.
+- observado: o `game.pak` é uma sequência de blocos `[01][u32 comprimido][u32 descomprimido][zlib]`, 4576 blocos, **sem nomes de arquivo**. `tools/pakdump.py` extrai os 252 blocos que são scripts **Lua** (texto, `function ...`). Saída em `build/lua/` (ignorada pelo git; são arquivos do jogo, não distribuir). Os números abaixo são o índice do bloco.
+- observado: o jogo tem **dois modos de jogo**: `"auto"` (2D, ponto-e-clique, ícone `ico2d_mode`) e `"fps"` (3D, ícone `ico3d_mode`); há também `"sprite"`. A ação `switchcamera` (`R`/`JOY7`) é a candidata a alternar [hipótese: não li o script que a trata]. Para VR o modo é o **`fps`**.
+- observado, **modo `auto`** (bloco 3863, `game_core_onWalk`): clique com ação sob o cursor (`world:getActionLayer()` ou `world:getActionModel()` diferente de `"none"`) chama `quest_action_Click()`; senão tenta andar até o ponto do cursor com `world:catchAim("aimPoint")`.
+- observado, **`quest_action_Click`** (bloco 3950): usa `world:getActionModel()` (e `getActionName()` se o objeto tem mais de uma ação) como o objeto sob o cursor; ignora clique no personagem principal; descobre a ação em `quest:getAction(...)`; **no modo `fps`, porta (`door_open`) vai para `td_core_door_click`**; o resto vai para `quest:action(objeto, acao)`. O objeto sob o cursor vem do **motor** (`getActionModel`), não de script.
+- observado: **cada objeto tem um alcance de ação**: `action_distance` (3D) e `action_distance2D`, `action_min_distance` e `action_min_distance2D`, definidos por script de quest (`quest_distance_set`, bloco 3950; `sys_core_setAction`, bloco 4034, grava `obj.action_distance`). Os valores estão nos dados do quest, não vi o valor típico. O alcance "do próprio jogo" que o escopo pede está nesses campos.
+- observado: o cursor muda de ícone pela ação sob ele (`quest_action_az`, `switch_set_cursor("game_core", acao)`); no modo `fps` mostra uma imagem de ação ligada ao modelo, e há uma mira (`game_aim_*`, tipo vindo de `setup_game_getAim`) no centro da tela (`x = (1024 - largura)/2`).
+- observado: o "picker" (`picker_Over`/`picker_Out`, bloco 3937) é **ferramenta de debug** (mostra nome do modelo, distância e destaque com `obj:highlight`), só ligada com `picker_mode`. Não é a interação do jogo.
+- observado: engine expõe ao script, em `world`: `getActionModel`, `getActionName`, `getActionLayer`, `getCursorInCurrentArea`, `catchAim`, `distance2object`, `object`, `getPickerModel`.
+- **Consequência [hipótese]:** no modo `fps` a mira é o centro da tela e o motor já responde `getActionModel` para o que está nela, sem eu escrever raio nenhum. Dois caminhos para a mão apontar: (a) mover a vista/mira (mouse injetado) até o objeto, que casa com cabeça e yaw, mas não com a mão; (b) fazer o motor testar a partir de um raio da mão. (b) exige achar a função nativa de `getActionModel` e o ponto que ela lê (não achada). O "mouse só na horizontal" do #38 já se refere à vista.
+- Não vi se o modo `fps` usa o cursor livre no gameplay ou só a mira central.
 
 ### Pendências
 
