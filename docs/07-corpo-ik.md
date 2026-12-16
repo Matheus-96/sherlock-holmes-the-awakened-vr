@@ -65,9 +65,9 @@ Unidade: metros. `headmath.h` usa a mesma convenção do jogo e do OpenXR (mão 
 - O ator é `*(esqueleto+0)`.
 - Chamada por `0x4606D0` (atualização do ator, [hipótese] virtual: sem chamador direto), `0x461840` (criação do modelo) e `0x4641E0` (visibilidade; chama quando o bit `0x8` acaba de ligar).
 
-### Visibilidade em 1ª pessoa (pista)
+### Visibilidade em 1ª pessoa (revisto em 2026-12-15)
 
-Em `0x4641E0`, atores com `ator+0x148` bit `0x400000` ou `0x800000` tiram a visibilidade das partes de `*(ator+0x4C0)+0x140`, bits `0x200` ou `0x800`. [hipótese] É a chave que esconde o corpo do jogador em 1ª pessoa. `CameraMask_set` está na mesma tabela de comandos de script que `hands`. Se esses bits trocam com a vista, forçá-los é o jeito mais barato de mostrar o corpo.
+A pista antiga (bits `0x400000`/`0x800000` de `ator+0x148` como chave da 1ª pessoa) **estava errada**. Detalhes em "Visibilidade e modo de câmera", abaixo.
 
 ### Skinning: na CPU, `0x45E0C0` → `0x47F6E0`
 
@@ -230,10 +230,56 @@ As poses existem nos dados do jogo, inclusive "apontando". [hipótese] A 5.2 pod
   - `item_torch` tem uma luz `shadow_omni_torch` em `misc3`, com cor (0,941, 0,808, 0,667), e o fogo `ostrov.fire_medium_objspace`;
   - [hipótese] A luz da lanterna é criada por código ou script, ou é a `shadow_omni_light` do jogador.
 - A parte `fonar` dentro do `chr_sherlock.mh4` é outra lanterna. Ela está presa a `bip01 u misc2`, filho da mão **esquerda** a 0,187 m. [hipótese] É usada em cena (`boat_light`?).
+- Script da quest `baker` (observado):
+  - com lanterna: `hands sherlock 1`, `element_show fonar sherlock`, `light_show sherlock sherlock.shadow_omni_light`, `anim [sherlock.stay_2d_fonar]`;
+  - sem lanterna: `hands sherlock 0`, `element_hide fonar sherlock`.
+  - Logo a lanterna do gameplay é a **parte `fonar` do próprio `chr_sherlock`**, ligada e desligada por `element_show`/`element_hide`, e a luz é `sherlock.shadow_omni_light` (no `.mh4`, ligada a `bip01 head`).
+  - Conflito aberto: a parte `fonar` pende da mão **esquerda** (`misc2`), mas as anims `_fonar` fecham a mão **direita**. A sonda decide.
+
+## Visibilidade e modo de câmera (Tarefa 2, 2026-12-15)
+
+Endereços para o `game.exe` de SHA-1 `68CD30DF543A5003809605E7108E17E3594459DA`.
+
+### Bits `0x400000`/`0x800000` de `ator+0x148` (observado)
+
+- `0x462170` liga/desliga `0x400000` (byte `+0x14A` bit `0x40`) e loga `%s shadows receiver [%s]`: é o registro de **receptor de sombra** (`0x4EC310`/`0x4EC480`).
+- `0x461450` (construtor do ator) liga `0x800000` quando o nome começa com `grid_` (`Registered path finding grid debug render object`).
+- **Nenhum dos dois esconde o corpo em 1ª pessoa.**
+- Outros escritores de `+0x14A`: `0x45FEF0`/`0x45FF60`/`0x461220`/`0x46DD20` (`0x10000`), `0x4622B0` (`0x200000`), `0x462FF0` (limpa `0x40000`), `0x464170` (`0x20000`), `0x4666E0`/`0x466DC0` (`0x100000`), `0x4B8D00` (`0x40000`), `0x6216C0` (limpa `0x20000`), `0x602260` (escrita de word).
+- `0x464170(bool)` e `0x6216C0` ligam/limpam o bit `0x20000` e logam `Select main character [%s]`. Então `0x20000` marca o **personagem principal**. `0x460480` pula um bloco de movimento quando ele está ligado.
+
+### `0x4641E0`, lógica exata (observado)
+
+- Partes com `parte+0xC` bit `0x4` e câmera ativa: `flags |= 3`. Partes sem o bit `0x4`: `flags &= ~3` (escondidas). [hipótese] `0x4` é o bit "mostrada", que `element_show`/`element_hide` mexem.
+- Depois, se `0x400000` (e não o bit 1): visível só com `*(ator+0x4C0)+0x140` bit `0x200`; senão, se `0x800000`: só com bit `0x800` da cena.
+- Com `DAT_007DA1AC & 0x40`, a visibilidade por parte vem de `(câmera+0x3D4)->vtable[+8]`; senão, da tabela de células `*(cena+1000)[ator+0x140]`.
+- O bit `0x8` de `+0x148` liga se alguma parte tem `0x2`, e isso dispara `0x4FEE80`.
+
+### Flags globais de câmera (observado)
+
+- `0x7DA1A8` é uma struct de câmera: `+4` (`0x7DA1AC`) são flags, `+0x10` (`0x7DA1B8`) é o modo (nomes em `0x7A3194`, a partir de `Observer`).
+- Bit `0x10`: ligado por `0x4F1F90` e limpo por `0x4F2060`/`0x4F2140`/`0x4F4710`. Com ele o modo efetivo vira `0xB`. [hipótese] Caminho/sequência de câmera.
+- Bit `0x40`: calculado em `0x6214D0` (`Set camera mode to [%s]. Now camera in [%s]`) a partir das tabelas `0x665914`/`0x66589C` e do campo `+0x3CC` da câmera do personagem principal. É o bit que faz `0x4641E0` usar o teste de visibilidade da câmera. [hipótese forte] É aqui que o modo de 1ª pessoa esconde o jogador: o teste da câmera (`+0x3D4` vtable `+8`) recusa as partes do personagem principal.
+- Bit `0x80000000`: só avisos de som no fim.
+
+### Scripts Lua (observado)
+
+- `quest_CameraMask_set` faz `world.camera_mask = arg1`, com valores `auto`, `default`, `analyzer`, `pp0`, `pp1`, `auto;default`. São máscaras de conjunto de câmeras do AutoCamera (`Set camera mask to [%s]`). **Não mexem na visibilidade do corpo.** A tabela em `0x772660` é só uma lista de nomes; `CameraMask_set` (`0x68B5C8`) é citado só em `0x7726A8`.
+- `quest_hands` → `sys_core_anim_mode(chr,"item",v)` → `control:setItem(bool)`: troca o sufixo de anim de item.
+- `switch.lua`: gameplay `fps` ↔ `auto` por `switch_gameplay()`, que roda `game_core_release`/`initialize`. Câmeras: fps → `World.Game`, auto → `World.Auto`, "2d" → `World.Sprite`, diálogo fps → `World.Dialog`. As anims `_2d` são do modo P&C (`auto`).
+- `console.lua`: `console_GTA` põe `World.GTA` + `set_fps_offset(3)`; `console_Game` põe `World.Game` + `set_fps_offset(0)`; `showCh`/`hideCh` fazem `obj:show(0)`/`hide(0)`.
+- `bayou.lua` (barco): `world:set_fps_pose(dx,dy,dz)` + `set_fps_offset(offset)` a partir de `data.characters.boat camera.*`.
+- Nenhum Lua esconde o Sherlock em fps. O esconder está no C++ (bit `0x40` acima) [hipótese].
+- O handler C++ de `set_fps_offset` (`0x68DC30`) não foi achado: a sequência luabind perto de `0x5D25C0` não casa nome e função da forma lida (`0x5D0F90`/`0x5D0FF0` dão em setters de lightset).
+
+### Em aberto
+
+- O esqueleto é animado com o corpo escondido? Quem escreve `esqueleto+0x8C` (contagem parcial de ossos)?
+- Qual é o teste exato de `câmera+0x3D4` vtable `+8` para o personagem principal.
 
 ## Sonda proposta (não construída)
 
-Só log. O jogo não muda.
+Primeiro só log; as chaves A–D abaixo mudam o jogo e ficam desligadas até alguém apertar.
 
 - Hooks: `0x4FEE80` (entrada e saída), `0x460E40` (ECX = ator), RenderFrame (já existe). Filtrar o jogador: em `0x4FEE80` o ator é `*(esqueleto+0)`.
 - Por quadro, ordem: atualização do esqueleto do jogador, skinning do jogador, RenderFrame. Quantas vezes cada um roda. Em cada `0x4FEE80`, o endereço de retorno (atualização `0x4606D0`, criação `0x461840` ou visibilidade `0x4641E0`) e se a chamada está dentro de RenderFrame: [hipótese] a visibilidade pode rodar por câmera, e então por passada do estéreo.
@@ -243,6 +289,12 @@ Só log. O jogo não muda.
   - `bip01 head` `+0x178` ao lado de `ator+0x20C` e da câmera `+0x110`: decide se `+0x154` está no mundo ou no espaço do modelo.
 - Uma vez por cena: nomes, pais e escala de ligação de todos os ossos do jogador, e nomes das partes da malha.
 - Osso por nome: busca binária em `esqueleto+0x40` (como `0x4FFB40`) ou o método `+0x38` do modelo. O método `+0x34` dá a pose na convenção interna; `get_pose` troca e nega linhas depois.
+- Por segundo, também: `DAT_007DA1AC` (bits `0x10`, `0x40`), `DAT_007DA1B8` (modo), `+0x3CC` da câmera do personagem principal, e as flags `+0xC` e de visibilidade de cada parte (`body`, `fonar`).
+- Chaves A/B (uma tecla cada, desligadas por padrão; só depois da #39):
+  - A: limpar `0x40` de `DAT_007DA1AC` depois de `0x6214D0`: o corpo aparece em 1ª pessoa?
+  - B: forçar o bit `0x4` (e `flags |= 3`) da parte `chr_sherlock_body`: mostra só o corpo?
+  - C: forçar atualização completa do esqueleto (`+0x148` bit `0x20000` ou `+0x14C` bit `0x100`): os braços passam a animar?
+  - D: com a lanterna na mão, logar posição da parte `fonar` e das duas mãos: de que lado ela está.
 
 ### O que ela responde
 
