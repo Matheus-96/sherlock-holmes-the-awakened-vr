@@ -1,5 +1,7 @@
-// Sonda 4.1 (#20): rota D3D9 -> D3D9On12 -> D3D12 -> OpenXR (VDXR 32-bit). Adaptada do coc-vr.
-// So o caminho mono: copia o backbuffer para um quad plano. Curva, gamma e taxa sao da #21.
+// Tela de cinema (#20, #21): D3D9 -> D3D9On12 -> D3D12 -> OpenXR (VDXR 32-bit). Adaptada do coc-vr.
+// So o caminho mono: o backbuffer vai para um painel (cilindro ou quad). Dois caminhos de copia:
+// direto (Decouple=0): a thread do jogo copia para o swapchain, como na 4.1; separado (Decouple=1):
+// a thread do jogo so copia para uma textura D3D12 nossa e a thread XR leva dela para o swapchain.
 #include "xr.h"
 #include "log.h"
 
@@ -20,39 +22,97 @@ using Microsoft::WRL::ComPtr;
 namespace xr {
 namespace {
 
-int g_mode = 2, g_testColor = 0, g_recenterKey = VK_F10;
+int g_mode = 2, g_testColor = 0, g_recenterKey = VK_F10, g_curveKey = VK_F7, g_pathKey = VK_F8;
+int g_refresh = 72, g_roundtrip = 1;
 float g_quadW = 2.4f, g_quadDist = 2.0f;
+std::atomic<bool> g_decouple{true}, g_curved{true};  // alternados em jogo pela thread XR
+bool g_cylExt = false;
+
+// Lista de copia com allocators em anel e fence propria. Uma por thread: nada aqui e compartilhado.
+struct CopyCtx {
+    static const int kSlots = 3;
+    ComPtr<ID3D12CommandAllocator> alloc[kSlots];
+    UINT64 done[kSlots] = {};
+    ComPtr<ID3D12GraphicsCommandList> cl;
+    ComPtr<ID3D12Fence> fence;
+    HANDLE event = nullptr;
+    UINT64 value = 0;
+    int slot = 0;
+};
 
 ComPtr<ID3D12Device> g_dev;
-ComPtr<ID3D12CommandQueue> g_queue;
-ComPtr<ID3D12CommandAllocator> g_alloc;
-ComPtr<ID3D12GraphicsCommandList> g_cl;
-ComPtr<ID3D12Fence> g_fence;
-HANDLE g_fenceEvent = nullptr;
-UINT64 g_fenceValue = 0;
+ComPtr<ID3D12CommandQueue> g_queue;  // as duas threads submetem; a ordem da fila sincroniza a GPU
+CopyCtx g_game, g_xrCopy;
+
+// textura publicada pelo jogo para a thread XR (g_pubLock, sempre curto)
+CRITICAL_SECTION g_pubLock;
+ComPtr<ID3D12Resource> g_inter;
+UINT64 g_serial = 0;
+
+// tempos por etapa, em ms
+enum Stage { kStretch, kUnwrap, kLock, kAcquire, kWaitImage, kFence, kSubmit, kRelease, kReturn, kTotal, kStages };
+const char* const kStageNames[kStages] = {"stretch", "unwrap", "lock",    "acquire", "waitimg",
+                                          "fence",   "submit", "release", "return",  "total"};
+struct Stats {
+    double sum[kStages] = {}, max[kStages] = {};
+    long n = 0;
+    void Add(Stage s, double ms) {
+        sum[s] += ms;
+        if (ms > max[s]) max[s] = ms;
+    }
+    // " nome=media/maximo" das etapas que tiveram tempo
+    void Format(char* out, size_t size) const {
+        out[0] = 0;
+        for (int i = 0; i < kStages; ++i) {
+            if (!n || max[i] <= 0) continue;
+            const size_t len = strlen(out);
+            snprintf(out + len, size - len, " %s=%.2f/%.1f", kStageNames[i], sum[i] / n, max[i]);
+        }
+    }
+};
+Stats g_gameStats, g_xrStats;  // cada uma so da sua thread
+
+struct Timer {
+    LARGE_INTEGER freq, last;
+    Timer() {
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&last);
+    }
+    double Lap() {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        const double ms = (now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart;
+        last = now;
+        return ms;
+    }
+};
 
 XrInstance g_inst = XR_NULL_HANDLE;
 XrSystemId g_sys = 0;
 XrSession g_sess = XR_NULL_HANDLE;
 XrSpace g_local = XR_NULL_HANDLE, g_view = XR_NULL_HANDLE;
 PFN_xrGetDisplayRefreshRateFB g_getRate = nullptr;
+PFN_xrEnumerateDisplayRefreshRatesFB g_enumRates = nullptr;
+PFN_xrRequestDisplayRefreshRateFB g_reqRate = nullptr;
 
 HANDLE g_thread = nullptr;
 std::atomic<bool> g_quit{false}, g_sessRunning{false};
 
-// swapchain do quad: criado e preenchido pela thread do jogo, lido pela thread XR (g_lock)
+// swapchain do painel: criado e preenchido pela thread que copia (jogo ou XR), sempre sob g_lock
 CRITICAL_SECTION g_lock;
 XrSwapchain g_chain = XR_NULL_HANDLE;
 std::vector<XrSwapchainImageD3D12KHR> g_images;
 uint32_t g_chainW = 0, g_chainH = 0;
-bool g_imageReady = false;
+bool g_imageReady = false, g_acquired = false;
+uint32_t g_index = 0;
+long g_timeouts = 0;
 
 // por device D3D9 (o jogo cria o device duas vezes): so a thread do jogo mexe
 IDirect3DDevice9* g_owner = nullptr;
 IDirect3DDevice9On12* g_on12 = nullptr;
 IDirect3DTexture9* g_stage = nullptr;
 IDirect3DSurface9* g_stageSurf = nullptr;
-bool g_failed = false;
+std::atomic<bool> g_failed{false};
 
 bool Ok(XrResult r, const char* what) {
     if (XR_SUCCEEDED(r)) return true;
@@ -69,6 +129,20 @@ bool Fail(const char* what, HRESULT hr) {
 }
 
 // ---------------------------------------------------------------- D3D12
+bool InitCtx(CopyCtx& c) {
+    HRESULT hr = S_OK;
+    for (auto& a : c.alloc)
+        if (SUCCEEDED(hr)) hr = g_dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a));
+    if (FAILED(hr) ||
+        FAILED(hr = g_dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, c.alloc[0].Get(), nullptr,
+                                             IID_PPV_ARGS(&c.cl))) ||
+        FAILED(hr = g_dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&c.fence))))
+        return Fail("lista/fence D3D12", hr);
+    c.cl->Close();
+    c.event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    return true;
+}
+
 bool InitD3D12(const LUID* luid, D3D_FEATURE_LEVEL level) {
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter1> adapter;
@@ -83,19 +157,180 @@ bool InitD3D12(const LUID* luid, D3D_FEATURE_LEVEL level) {
     if (FAILED(hr)) return Fail("D3D12CreateDevice", hr);
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    if (FAILED(hr = g_dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&g_queue))) ||
-        FAILED(hr = g_dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_alloc))) ||
-        FAILED(hr = g_dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_alloc.Get(), nullptr,
-                                             IID_PPV_ARGS(&g_cl))) ||
-        FAILED(hr = g_dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence))))
-        return Fail("fila/lista/fence D3D12", hr);
-    g_cl->Close();
-    g_fenceEvent = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    if (FAILED(hr = g_dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&g_queue)))) return Fail("fila D3D12", hr);
+    if (!InitCtx(g_game) || !InitCtx(g_xrCopy)) return false;
     Log("xr: D3D12 no adaptador \"%ls\", FL minimo 0x%x", desc.Description, static_cast<unsigned>(level));
     return true;
 }
 
+bool WaitFor(CopyCtx& c, UINT64 value) {
+    if (c.fence->GetCompletedValue() >= value) return true;
+    c.fence->SetEventOnCompletion(value, c.event);
+    return WaitForSingleObject(c.event, 2000) == WAIT_OBJECT_0;
+}
+
+// Abre a lista no proximo slot do anel (espera a GPU largar o allocator).
+bool Begin(CopyCtx& c) {
+    c.slot = (c.slot + 1) % CopyCtx::kSlots;
+    if (!WaitFor(c, c.done[c.slot])) return Fail("fence de copia", E_FAIL);
+    c.alloc[c.slot]->Reset();
+    c.cl->Reset(c.alloc[c.slot].Get(), nullptr);
+    return true;
+}
+
+bool Submit(CopyCtx& c) {
+    HRESULT hr = c.cl->Close();
+    if (FAILED(hr)) return Fail("lista de copia", hr);
+    ID3D12CommandList* lists[] = {c.cl.Get()};
+    g_queue->ExecuteCommandLists(1, lists);
+    g_queue->Signal(c.fence.Get(), ++c.value);
+    c.done[c.slot] = c.value;
+    return true;
+}
+
+// dst sai e volta para "state"; src em COMMON e promovido a COPY_SOURCE e decai sozinho.
+void RecordCopy(ID3D12GraphicsCommandList* cl, ID3D12Resource* dst, ID3D12Resource* src,
+                D3D12_RESOURCE_STATES state) {
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = dst;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = state;
+    b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+    cl->ResourceBarrier(1, &b);
+    cl->CopyResource(dst, src);
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    b.Transition.StateAfter = state;
+    cl->ResourceBarrier(1, &b);
+}
+
+// ---------------------------------------------------------------- swapchain (sob g_lock)
+bool EnsureSwapchain(const D3D12_RESOURCE_DESC& d) {
+    const uint32_t w = static_cast<uint32_t>(d.Width), h = d.Height;
+    if (g_chain && g_chainW == w && g_chainH == h) return true;
+    if (g_chain) {
+        g_imageReady = false;
+        g_acquired = false;
+        // as duas fences podem ter copia pendente para o swapchain antigo
+        g_queue->Signal(g_xrCopy.fence.Get(), ++g_xrCopy.value);
+        WaitFor(g_xrCopy, g_xrCopy.value);
+        xrDestroySwapchain(g_chain);
+        g_chain = XR_NULL_HANDLE;
+    }
+    uint32_t n = 0;
+    xrEnumerateSwapchainFormats(g_sess, 0, &n, nullptr);
+    std::vector<int64_t> formats(n);
+    xrEnumerateSwapchainFormats(g_sess, n, &n, formats.data());
+    char list[256] = "";
+    for (int64_t f : formats) {
+        const size_t len = strlen(list);
+        snprintf(list + len, sizeof(list) - len, " %lld", f);
+    }
+    Log("xr: formatos de swapchain do runtime:%s", list);
+    // A copia exige o mesmo grupo typeless da textura de estagio (B8G8R8A8).
+    int64_t format = 0;
+    for (int64_t want : {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM}) {
+        for (int64_t f : formats)
+            if (f == want) format = want;
+        if (format) break;
+    }
+    if (!format) return Fail("formato de swapchain B8G8R8A8", E_FAIL);
+    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    ci.format = format;
+    ci.sampleCount = ci.faceCount = ci.arraySize = ci.mipCount = 1;
+    ci.width = w;
+    ci.height = h;
+    XrSwapchain chain = XR_NULL_HANDLE;
+    if (!Ok(xrCreateSwapchain(g_sess, &ci, &chain), "xrCreateSwapchain")) return Fail("swapchain", E_FAIL);
+    xrEnumerateSwapchainImages(chain, 0, &n, nullptr);
+    g_images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    xrEnumerateSwapchainImages(chain, n, &n,
+                               reinterpret_cast<XrSwapchainImageBaseHeader*>(g_images.data()));
+    g_chain = chain;
+    g_chainW = w;
+    g_chainH = h;
+    Log("xr: swapchain %ux%u formato %lld, %u imagens", w, h, format, n);
+    return true;
+}
+
+// Copia src para a proxima imagem do swapchain. false = este quadro ficou de fora.
+bool CopyToSwapchain(CopyCtx& c, ID3D12Resource* src, Stats& st, Timer& t) {
+    if (!g_acquired) {
+        XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        if (!Ok(xrAcquireSwapchainImage(g_chain, &ai, &g_index), "xrAcquireSwapchainImage"))
+            return Fail("imagem do swapchain", E_FAIL);
+        g_acquired = true;
+    }
+    st.Add(kAcquire, t.Lap());
+    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wi.timeout = 100 * 1000000LL;
+    const XrResult r = xrWaitSwapchainImage(g_chain, &wi);
+    st.Add(kWaitImage, t.Lap());
+    if (r == XR_TIMEOUT_EXPIRED) {  // engasgo (carga): a imagem continua adquirida, tenta no proximo
+        if (g_timeouts++ < 10) Log("xr: xrWaitSwapchainImage expirou; quadro pulado");
+        return false;
+    }
+    if (!Ok(r, "xrWaitSwapchainImage")) return Fail("imagem do swapchain", E_FAIL);
+    if (!Begin(c)) return false;
+    st.Add(kFence, t.Lap());
+    RecordCopy(c.cl.Get(), g_images[g_index].texture, src, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if (!Submit(c)) return false;
+    st.Add(kSubmit, t.Lap());
+    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    g_acquired = false;
+    const bool ok = Ok(xrReleaseSwapchainImage(g_chain, &ri), "xrReleaseSwapchainImage");
+    st.Add(kRelease, t.Lap());
+    return ok;
+}
+
+// Thread XR, caminho separado: leva o ultimo quadro publicado para o swapchain.
+void CopyPublished() {
+    static ComPtr<ID3D12Resource> held;  // segura a textura ate a GPU terminar a copia anterior
+    static UINT64 last = 0;
+    EnterCriticalSection(&g_pubLock);
+    ComPtr<ID3D12Resource> src = g_inter;
+    const UINT64 serial = g_serial;
+    LeaveCriticalSection(&g_pubLock);
+    if (!src || serial == last || g_failed) return;
+    Timer t, total;
+    EnterCriticalSection(&g_lock);
+    g_xrStats.Add(kLock, t.Lap());
+    if (EnsureSwapchain(src->GetDesc()) && CopyToSwapchain(g_xrCopy, src.Get(), g_xrStats, t)) {
+        g_imageReady = true;
+        last = serial;
+        if (held && held != src) WaitFor(g_xrCopy, g_xrCopy.value);
+        held = src;
+        g_xrStats.Add(kTotal, total.Lap());
+        ++g_xrStats.n;
+    }
+    LeaveCriticalSection(&g_lock);
+}
+
 // ---------------------------------------------------------------- thread OpenXR
+void SetupRefreshRate() {
+    if (!g_getRate) return;
+    if (g_enumRates) {
+        uint32_t n = 0;
+        g_enumRates(g_sess, 0, &n, nullptr);
+        std::vector<float> rates(n);
+        g_enumRates(g_sess, n, &n, rates.data());
+        char list[128] = "";
+        bool has = false;
+        for (float f : rates) {
+            const size_t len = strlen(list);
+            snprintf(list + len, sizeof(list) - len, " %.0f", f);
+            has |= std::fabs(f - g_refresh) < 0.5f;
+        }
+        Log("xr: taxas anunciadas:%s", list);
+        if (g_refresh && !has) Log("xr: %d Hz nao anunciado; pedido nao feito", g_refresh);
+        if (has && g_reqRate)
+            Ok(g_reqRate(g_sess, static_cast<float>(g_refresh)), "xrRequestDisplayRefreshRateFB");
+    }
+    float hz = 0;
+    if (XR_SUCCEEDED(g_getRate(g_sess, &hz))) Log("xr: taxa do headset %.0f Hz", hz);
+}
+
 void PollEvents(bool* exited) {
     XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(g_inst, &ev) == XR_SUCCESS) {
@@ -107,9 +342,7 @@ void PollEvents(bool* exited) {
                 b.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if (Ok(xrBeginSession(g_sess, &b), "xrBeginSession")) {
                     g_sessRunning = true;
-                    float hz = 0;
-                    if (g_getRate && XR_SUCCEEDED(g_getRate(g_sess, &hz)))
-                        Log("xr: taxa do headset %.0f Hz", hz);
+                    SetupRefreshRate();
                 }
             } else if (s->state == XR_SESSION_STATE_STOPPING) {
                 g_sessRunning = false;
@@ -119,13 +352,17 @@ void PollEvents(bool* exited) {
                 g_sessRunning = false;
                 *exited = true;
             }
+        } else if (ev.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+            auto* r = reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB*>(&ev);
+            Log("xr: taxa mudou de %.0f para %.0f Hz", r->fromDisplayRefreshRate, r->toDisplayRefreshRate);
         }
         ev = {XR_TYPE_EVENT_DATA_BUFFER};
     }
 }
 
-// Quad vertical a g_quadDist metros, na direcao (so yaw) em que a cabeca olha agora.
-bool PlaceQuad(XrTime t, XrPosef* out) {
+// Painel a g_quadDist metros, na direcao (so yaw) em que a cabeca olha agora. "quad" e o centro do
+// plano; "axis" e o centro do cilindro (a cabeca).
+bool PlaceScreen(XrTime t, XrPosef* quad, XrPosef* axis) {
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     if (XR_FAILED(xrLocateSpace(g_view, g_local, t, &loc))) return false;
     const XrSpaceLocationFlags need =
@@ -138,17 +375,28 @@ bool PlaceQuad(XrTime t, XrPosef* out) {
     fx /= n;
     fz /= n;
     const float yaw = std::atan2(-fx, -fz);
-    out->orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
-    out->position = {loc.pose.position.x + fx * g_quadDist, loc.pose.position.y,
-                     loc.pose.position.z + fz * g_quadDist};
-    Log("xr: quad em (%.2f %.2f %.2f), yaw %.1f graus", out->position.x, out->position.y,
-        out->position.z, yaw * 57.2958f);
+    quad->orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+    quad->position = {loc.pose.position.x + fx * g_quadDist, loc.pose.position.y,
+                      loc.pose.position.z + fz * g_quadDist};
+    axis->orientation = quad->orientation;
+    axis->position = loc.pose.position;
+    Log("xr: painel em (%.2f %.2f %.2f), yaw %.1f graus", quad->position.x, quad->position.y,
+        quad->position.z, yaw * 57.2958f);
     return true;
 }
 
+// true uma vez a cada aperto
+bool Pressed(int vk, bool* down) {
+    const bool now = (GetAsyncKeyState(vk) & 0x8000) != 0;
+    const bool edge = now && !*down;
+    *down = now;
+    return edge;
+}
+
 DWORD WINAPI XrThread(void*) {
-    XrPosef pose{{0, 0, 0, 1}, {0, 0, -2}};
-    bool placed = false, keyDown = false, exitAsked = false, exited = false;
+    XrPosef pose{{0, 0, 0, 1}, {0, 0, -2}}, axis{{0, 0, 0, 1}, {0, 0, 0}};
+    bool placed = false, recenterDown = false, curveDown = false, pathDown = false;
+    bool exitAsked = false, exited = false;
     ULONGLONG quitAt = 0;
     XrTime last = 0;
     double sumMs = 0;
@@ -177,28 +425,48 @@ DWORD WINAPI XrThread(void*) {
         if (last) sumMs += (fs.predictedDisplayTime - last) * 1e-6;
         last = fs.predictedDisplayTime;
 
-        const bool key = (GetAsyncKeyState(g_recenterKey) & 0x8000) != 0;
-        if (key && !keyDown) placed = false;
-        keyDown = key;
+        if (Pressed(g_recenterKey, &recenterDown)) placed = false;
+        if (Pressed(g_curveKey, &curveDown)) {
+            g_curved = !g_curved;
+            Log("xr: painel %s", g_curved && g_cylExt ? "curvo" : "plano");
+        }
+        if (Pressed(g_pathKey, &pathDown)) {
+            g_decouple = !g_decouple;
+            Log("xr: caminho de copia %s", g_decouple ? "separado" : "direto");
+        }
+        if (g_decouple) CopyPublished();
 
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[1] = {
-            reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad)};
+        XrCompositionLayerCylinderKHR cyl{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+        const XrCompositionLayerBaseHeader* layers[1] = {};
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = fs.predictedDisplayTime;
         end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         end.layers = layers;
         EnterCriticalSection(&g_lock);
         if (fs.shouldRender && g_imageReady) {
-            if (!placed) placed = PlaceQuad(fs.predictedDisplayTime, &pose);
+            if (!placed) placed = PlaceScreen(fs.predictedDisplayTime, &pose, &axis);
             if (placed) {
-                quad.space = g_local;
-                quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-                quad.subImage.swapchain = g_chain;
-                quad.subImage.imageRect = {{0, 0},
-                                           {static_cast<int>(g_chainW), static_cast<int>(g_chainH)}};
-                quad.pose = pose;
-                quad.size = {g_quadW, g_quadW * g_chainH / g_chainW};
+                const XrRect2Di rect{{0, 0}, {static_cast<int>(g_chainW), static_cast<int>(g_chainH)}};
+                if (g_curved && g_cylExt) {
+                    cyl.space = g_local;
+                    cyl.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    cyl.subImage.swapchain = g_chain;
+                    cyl.subImage.imageRect = rect;
+                    cyl.pose = axis;
+                    cyl.radius = g_quadDist;
+                    cyl.centralAngle = 2 * std::atan(g_quadW / (2 * g_quadDist));
+                    cyl.aspectRatio = static_cast<float>(g_chainW) / g_chainH;
+                    layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&cyl);
+                } else {
+                    quad.space = g_local;
+                    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    quad.subImage.swapchain = g_chain;
+                    quad.subImage.imageRect = rect;
+                    quad.pose = pose;
+                    quad.size = {g_quadW, g_quadW * g_chainH / g_chainW};
+                    layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad);
+                }
                 end.layerCount = 1;
                 ++shown;
             }
@@ -208,6 +476,12 @@ DWORD WINAPI XrThread(void*) {
         if (!sent) break;
         if (++frames == 600) {
             Log("xr: 600 quadros, %ld com imagem, periodo medio %.2f ms", shown, sumMs / frames);
+            if (g_xrStats.n) {
+                char line[400];
+                g_xrStats.Format(line, sizeof(line));
+                Log("xr: copia na thread XR (%ld quadros, media/max ms):%s", g_xrStats.n, line);
+                g_xrStats = Stats{};
+            }
             frames = shown = 0;
             sumMs = 0;
         }
@@ -223,10 +497,11 @@ bool InitOpenXr() {
     if (!Ok(xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr), "extensoes")) return false;
     std::vector<XrExtensionProperties> exts(n, {XR_TYPE_EXTENSION_PROPERTIES});
     xrEnumerateInstanceExtensionProperties(nullptr, n, &n, exts.data());
-    bool d3d12 = false, rate = false;
+    bool d3d12 = false, rate = false, cylinder = false;
     for (const auto& e : exts) {
         d3d12 |= !strcmp(e.extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME);
         rate |= !strcmp(e.extensionName, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+        cylinder |= !strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
     }
     if (!d3d12) {
         Log("xr: runtime sem XR_KHR_D3D12_enable");
@@ -234,6 +509,9 @@ bool InitOpenXr() {
     }
     std::vector<const char*> enabled = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
     if (rate) enabled.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    if (cylinder) enabled.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+    g_cylExt = cylinder;
+    if (!cylinder) Log("xr: runtime sem XR_KHR_composition_layer_cylinder; painel plano");
     XrInstanceCreateInfo ici{XR_TYPE_INSTANCE_CREATE_INFO};
     strcpy_s(ici.applicationInfo.applicationName, "shvr");
     ici.applicationInfo.apiVersion = XR_API_VERSION_1_0;
@@ -249,9 +527,14 @@ bool InitOpenXr() {
     PFN_xrGetD3D12GraphicsRequirementsKHR getReq = nullptr;
     xrGetInstanceProcAddr(g_inst, "xrGetD3D12GraphicsRequirementsKHR",
                           reinterpret_cast<PFN_xrVoidFunction*>(&getReq));
-    if (rate)
+    if (rate) {
         xrGetInstanceProcAddr(g_inst, "xrGetDisplayRefreshRateFB",
                               reinterpret_cast<PFN_xrVoidFunction*>(&g_getRate));
+        xrGetInstanceProcAddr(g_inst, "xrEnumerateDisplayRefreshRatesFB",
+                              reinterpret_cast<PFN_xrVoidFunction*>(&g_enumRates));
+        xrGetInstanceProcAddr(g_inst, "xrRequestDisplayRefreshRateFB",
+                              reinterpret_cast<PFN_xrVoidFunction*>(&g_reqRate));
+    }
     XrGraphicsRequirementsD3D12KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
     if (!getReq || !Ok(getReq(g_inst, g_sys, &req), "xrGetD3D12GraphicsRequirementsKHR")) return false;
     if (!InitD3D12(&req.adapterLuid, req.minFeatureLevel)) return false;
@@ -289,92 +572,7 @@ bool Ready() {
     return state == 1;
 }
 
-// ---------------------------------------------------------------- copia
-bool EnsureSwapchain(const D3D12_RESOURCE_DESC& d) {
-    const uint32_t w = static_cast<uint32_t>(d.Width), h = d.Height;
-    if (g_chain && g_chainW == w && g_chainH == h) return true;
-    if (g_chain) {
-        EnterCriticalSection(&g_lock);
-        g_imageReady = false;
-        xrDestroySwapchain(g_chain);
-        g_chain = XR_NULL_HANDLE;
-        LeaveCriticalSection(&g_lock);
-    }
-    uint32_t n = 0;
-    xrEnumerateSwapchainFormats(g_sess, 0, &n, nullptr);
-    std::vector<int64_t> formats(n);
-    xrEnumerateSwapchainFormats(g_sess, n, &n, formats.data());
-    char list[256] = "";
-    for (int64_t f : formats) {
-        const size_t len = strlen(list);
-        snprintf(list + len, sizeof(list) - len, " %lld", f);
-    }
-    Log("xr: formatos de swapchain do runtime:%s", list);
-    // A copia exige o mesmo grupo typeless da textura de estagio (B8G8R8A8).
-    int64_t format = 0;
-    for (int64_t want : {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM}) {
-        for (int64_t f : formats)
-            if (f == want) format = want;
-        if (format) break;
-    }
-    if (!format) return Fail("formato de swapchain B8G8R8A8", E_FAIL);
-    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-    ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-    ci.format = format;
-    ci.sampleCount = ci.faceCount = ci.arraySize = ci.mipCount = 1;
-    ci.width = w;
-    ci.height = h;
-    XrSwapchain chain = XR_NULL_HANDLE;
-    if (!Ok(xrCreateSwapchain(g_sess, &ci, &chain), "xrCreateSwapchain")) return Fail("swapchain", E_FAIL);
-    xrEnumerateSwapchainImages(chain, 0, &n, nullptr);
-    g_images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
-    xrEnumerateSwapchainImages(chain, n, &n,
-                               reinterpret_cast<XrSwapchainImageBaseHeader*>(g_images.data()));
-    EnterCriticalSection(&g_lock);
-    g_chain = chain;
-    g_chainW = w;
-    g_chainH = h;
-    LeaveCriticalSection(&g_lock);
-    Log("xr: swapchain %ux%u formato %lld, %u imagens", w, h, format, n);
-    return true;
-}
-
-bool WaitFence() {
-    if (g_fence->GetCompletedValue() >= g_fenceValue) return true;
-    g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
-    return WaitForSingleObject(g_fenceEvent, 2000) == WAIT_OBJECT_0;
-}
-
-// Copia o recurso desembrulhado para uma imagem do swapchain, na fila D3D12.
-bool CopyToSwapchain(ID3D12Resource* src) {
-    uint32_t index = 0;
-    XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-    wi.timeout = 100 * 1000000LL;
-    if (!Ok(xrAcquireSwapchainImage(g_chain, &ai, &index), "xrAcquireSwapchainImage") ||
-        xrWaitSwapchainImage(g_chain, &wi) != XR_SUCCESS || !WaitFence())
-        return Fail("imagem do swapchain", E_FAIL);
-    g_alloc->Reset();
-    g_cl->Reset(g_alloc.Get(), nullptr);
-    D3D12_RESOURCE_BARRIER b{};
-    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    b.Transition.pResource = g_images[index].texture;
-    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-    g_cl->ResourceBarrier(1, &b);
-    g_cl->CopyResource(g_images[index].texture, src);  // src em COMMON: promocao implicita
-    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-    b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    g_cl->ResourceBarrier(1, &b);
-    HRESULT hr = g_cl->Close();
-    if (FAILED(hr)) return Fail("lista de copia", hr);
-    ID3D12CommandList* lists[] = {g_cl.Get()};
-    g_queue->ExecuteCommandLists(1, lists);
-    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    return Ok(xrReleaseSwapchainImage(g_chain, &ri), "xrReleaseSwapchainImage");
-}
-
+// ---------------------------------------------------------------- device D3D9 (thread do jogo)
 bool BindDevice(IDirect3DDevice9* dev) {
     ReleaseDevice();
     g_owner = dev;
@@ -396,8 +594,32 @@ bool EnsureStage(const D3DSURFACE_DESC& back) {
     return true;
 }
 
-// backbuffer -> estagio -> desembrulha -> (swapchain) -> devolve ao D3D9On12
-void Deliver() {
+// Textura nossa no formato do estagio, para o caminho separado.
+bool EnsureInter(D3D12_RESOURCE_DESC d) {
+    if (g_inter) {
+        const D3D12_RESOURCE_DESC have = g_inter->GetDesc();
+        if (have.Width == d.Width && have.Height == d.Height) return true;
+        WaitFor(g_game, g_game.value);
+    }
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    d.Alignment = 0;
+    d.Flags = D3D12_RESOURCE_FLAG_NONE;
+    d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    ComPtr<ID3D12Resource> tex;
+    HRESULT hr = g_dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON,
+                                                nullptr, IID_PPV_ARGS(&tex));
+    if (FAILED(hr)) return Fail("textura intermediaria", hr);
+    EnterCriticalSection(&g_pubLock);
+    g_inter = tex;
+    LeaveCriticalSection(&g_pubLock);
+    Log("xr: textura intermediaria %llux%u", d.Width, d.Height);
+    return true;
+}
+
+// backbuffer -> estagio -> desembrulha -> copia (swapchain ou textura nossa) -> devolve ao D3D9On12
+void Deliver(bool decouple) {
+    Timer t;
     IDirect3DSurface9* back = nullptr;
     HRESULT hr = g_owner->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
     if (FAILED(hr)) {
@@ -417,45 +639,57 @@ void Deliver() {
         Fail(g_testColor ? "ColorFill" : "StretchRect", hr);
         return;
     }
+    g_gameStats.Add(kStretch, t.Lap());
+    if (g_mode == 1 && !g_roundtrip) return;  // diagnostico: 9On12 sem o nosso unwrap/return
     ComPtr<ID3D12Resource> res;
     hr = g_on12->UnwrapUnderlyingResource(g_stage, g_queue.Get(), IID_PPV_ARGS(&res));
     if (FAILED(hr)) {
         Fail("UnwrapUnderlyingResource", hr);
         return;
     }
+    g_gameStats.Add(kUnwrap, t.Lap());
     const D3D12_RESOURCE_DESC rd = res->GetDesc();
     static bool logged = false;
     if (!logged) {
         logged = true;
         Log("xr: recurso desembrulhado %llux%u DXGI %d", rd.Width, rd.Height, rd.Format);
     }
-    bool copied = false;
-    if (g_mode == 2 && EnsureSwapchain(rd)) {
+    if (decouple) {
+        if (EnsureInter(rd) && Begin(g_game)) {
+            g_gameStats.Add(kFence, t.Lap());
+            RecordCopy(g_game.cl.Get(), g_inter.Get(), res.Get(), D3D12_RESOURCE_STATE_COMMON);
+            if (Submit(g_game)) {
+                EnterCriticalSection(&g_pubLock);
+                ++g_serial;
+                LeaveCriticalSection(&g_pubLock);
+            }
+            g_gameStats.Add(kSubmit, t.Lap());
+        }
+    } else if (g_mode == 2) {
         // acquire/release nao correm junto com o xrEndFrame da thread XR
         EnterCriticalSection(&g_lock);
-        copied = CopyToSwapchain(res.Get());
+        g_gameStats.Add(kLock, t.Lap());
+        // como na 4.1: espera a copia do quadro anterior antes de gravar a proxima
+        WaitFor(g_game, g_game.value);
+        g_gameStats.Add(kFence, t.Lap());
+        if (EnsureSwapchain(rd) && CopyToSwapchain(g_game, res.Get(), g_gameStats, t)) g_imageReady = true;
         LeaveCriticalSection(&g_lock);
     }
+    t.Lap();
     // A fence diz ao 9On12 quando a fila terminou de ler o recurso.
-    g_queue->Signal(g_fence.Get(), ++g_fenceValue);
-    ID3D12Fence* fences[] = {g_fence.Get()};
-    UINT64 values[] = {g_fenceValue};
+    g_queue->Signal(g_game.fence.Get(), ++g_game.value);
+    ID3D12Fence* fences[] = {g_game.fence.Get()};
+    UINT64 values[] = {g_game.value};
     hr = g_on12->ReturnUnderlyingResource(g_stage, 1, values, fences);
-    if (FAILED(hr)) {
-        Fail("ReturnUnderlyingResource", hr);
-        return;
-    }
-    if (copied) {
-        EnterCriticalSection(&g_lock);
-        g_imageReady = true;
-        LeaveCriticalSection(&g_lock);
-    }
+    if (FAILED(hr)) Fail("ReturnUnderlyingResource", hr);
+    g_gameStats.Add(kReturn, t.Lap());
 }
 
 }  // namespace
 
 void Load(HMODULE self) {
     InitializeCriticalSection(&g_lock);
+    InitializeCriticalSection(&g_pubLock);
     char path[MAX_PATH];
     DWORD n = GetModuleFileNameA(self, path, MAX_PATH);
     if (!n || n >= MAX_PATH) return;
@@ -467,8 +701,16 @@ void Load(HMODULE self) {
     g_quadW = GetPrivateProfileIntA("XR", "ScreenWidthCm", 240, path) / 100.0f;
     g_quadDist = GetPrivateProfileIntA("XR", "ScreenDistCm", 200, path) / 100.0f;
     g_recenterKey = GetPrivateProfileIntA("XR", "RecenterKey", VK_F10, path);
-    Log("xr: Mode=%d TestColor=%d quad %.2f m a %.2f m, recentrar=0x%x", g_mode, g_testColor, g_quadW,
-        g_quadDist, g_recenterKey);
+    g_curveKey = GetPrivateProfileIntA("XR", "CurveKey", VK_F7, path);
+    g_pathKey = GetPrivateProfileIntA("XR", "PathKey", VK_F8, path);
+    g_curved = GetPrivateProfileIntA("XR", "Curved", 1, path) != 0;
+    g_decouple = GetPrivateProfileIntA("XR", "Decouple", 1, path) != 0;
+    g_refresh = GetPrivateProfileIntA("XR", "RefreshRate", 72, path);
+    g_roundtrip = GetPrivateProfileIntA("XR", "Roundtrip", 1, path);
+    Log("xr: Mode=%d TestColor=%d tela %.2f m a %.2f m Curved=%d Decouple=%d RefreshRate=%d Roundtrip=%d",
+        g_mode, g_testColor, g_quadW, g_quadDist, g_curved.load(), g_decouple.load(), g_refresh,
+        g_roundtrip);
+    Log("xr: teclas recentrar=0x%x curva=0x%x caminho=0x%x", g_recenterKey, g_curveKey, g_pathKey);
 }
 
 IDirect3D9* Create9(UINT sdk) {
@@ -493,18 +735,21 @@ IDirect3D9* Create9(UINT sdk) {
 void OnPresent(IDirect3DDevice9* dev) {
     if (!g_dev || g_failed || (g_mode == 2 && !g_sessRunning)) return;
     if (dev != g_owner && !BindDevice(dev)) return;
-    LARGE_INTEGER freq, t0, t1;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&t0);
-    Deliver();
-    QueryPerformanceCounter(&t1);
-    static double sum = 0;
-    static long count = 0;
-    sum += (t1.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart;
-    if (++count == 375) {  // ~5 s a 75 fps
-        Log("xr: ponte %.2f ms por quadro (%ld quadros)", sum / count, count);
-        sum = 0;
-        count = 0;
+    // as janelas de tempo nao misturam os dois caminhos
+    static bool was = false;
+    const bool decouple = g_decouple;
+    if (decouple != was) {
+        g_gameStats = Stats{};
+        was = decouple;
+    }
+    Timer t;
+    Deliver(decouple);
+    g_gameStats.Add(kTotal, t.Lap());
+    if (++g_gameStats.n == 375) {  // ~5 s a 75 fps
+        char line[400];
+        g_gameStats.Format(line, sizeof(line));
+        Log("xr: ponte %s (375 quadros, media/max ms):%s", decouple ? "separada" : "direta", line);
+        g_gameStats = Stats{};
     }
 }
 

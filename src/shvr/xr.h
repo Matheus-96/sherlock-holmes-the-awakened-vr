@@ -1,4 +1,4 @@
-// Sonda 4.1 (#20): jogo em D3D9On12 e backbuffer entregue ao OpenXR (D3D12) num quad plano.
+// Tela de cinema (#20, #21): jogo em D3D9On12 e backbuffer entregue ao OpenXR (D3D12) num painel.
 #pragma once
 #include <windows.h>
 #include <d3d9.h>
