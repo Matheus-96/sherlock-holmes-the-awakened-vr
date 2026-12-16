@@ -18,14 +18,14 @@ Confiança: **observado** / **[hipótese]**. O que não tem marca é decisão do
 - **Interação com a mão é requisito:** apontar/alcançar e apertar o grip aciona a interação normal do jogo, com o alcance do próprio jogo (um pouco folgado). Sem física de manipulação. Precisa de sonda para saber como o jogo escolhe o objeto sob o cursor.
 - **Mão visível é requisito:** ao menos flutuante, sem braço, com poses aberta, apontando e fechada. IK de braços não é requisito.
 - Canhoto é requisito, com chave no ini.
-- Modelo da mão: braços CC0 em `assets/fps-arms/` (ver `FONTE.md`). Reavaliar se a Fase 3 achar malha boa no jogo.
+- Modelo das mãos e braços: o do próprio Sherlock, usado em runtime (nenhum arquivo do jogo é distribuído). Só os braços se der; senão, o corpo inteiro. Os braços CC0 de `assets/fps-arms/` (ver `FONTE.md`) ficam de reserva.
 
 ## Telas, cenas e texto
 
 - Diálogos e cutscenes: painel curvo por padrão; chave no ini liga estéreo nas cenas, para comparar no headset.
 - Menus, inspeção, mapa e minigames: painel curvo, com o ponteiro do controle no lugar do mouse.
 - HUD e legendas: camada própria desde o começo, com as legendas redesenhadas paradas no mundo.
-- Inventário: no painel até a etapa de controles; depois roda radial. Se os itens ou o "combinar" não couberem, a roda vira atalho.
+- Inventário: continua sendo o menu normal do jogo, no painel, como a pausa. Sem roda radial (decisão do grill da Fase 5, no lugar da decisão da Fase 1).
 
 ## Lanterna
 
@@ -37,7 +37,18 @@ Confiança: **observado** / **[hipótese]**. O que não tem marca é decisão do
 
 ## Pronto da v1
 
-Jogo inteiro, do começo ao fim, no headset, com estéreo, room-scale, controles Touch, mão com interação, painel para telas 2D e legendas. Lanterna, roda radial e IK de braços não bloqueiam.
+Jogo inteiro, do começo ao fim, no headset, com estéreo, room-scale, controles Touch, mão com interação, painel para telas 2D e legendas. Lanterna e IK de braços não bloqueiam.
+
+## Fase 5 (grill de 2026-12-15)
+
+- Uma sub-issue da #6 por etapa: #38 cabeça e estéreo, #39 controles e mãos, #40 telas e legendas, #41 braços e lanterna.
+- Cabeça e estéreo são uma entrega só; o modo mono serve apenas como teste interno.
+- Jogo limitado a 72 fps por padrão, com chave no ini (o headset roda a 72 Hz).
+- A vista é 6DoF e só a cabeça inclina. Teclado e mouse (só na horizontal) servem para testar até os controles Touch existirem; depois o mouse não é suportado no gameplay.
+- "Para a frente" é para onde a cabeça olha, sem chave no ini.
+- Engasgos do D3D9On12: [relato] o usuário baixou um pouco a resolução e resolveu, sem perda visível. Sem sonda. O último log mostra 1280x1024.
+- Anomalias de encerramento (`04-entrega-de-frames.md`): sem issue.
+- observado: o `game.pak` tem `chr_sherlock_body` e `chr_sherlock_head` separados, as variantes `colby`, `nurse` e `schwartz`, e esqueletos `bip01` com dedos. [hipótese] Um desses esqueletos é o do Sherlock. Não se sabe se o corpo é desenhado em 1ª pessoa.
 
 ## Depois da v1
 
