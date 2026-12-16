@@ -57,7 +57,7 @@ Fica para a #21: custo da ponte e FPS, engasgos, painel curvo, gamma e taxa (72 
 
 ## 4.2 Tela de cinema (#21)
 
-Estado: implementada, **não testada no headset**.
+Estado: implementada, **não testada no headset**. Os testes sem headset não sobem a thread XR: a cópia nessa thread, o painel curvo e o pedido de 72 Hz **nunca rodaram**.
 
 ### O que mudou
 
@@ -91,6 +91,7 @@ Uma execução de ~40 s por linha. "Segundo ruim" = segundo com algum quadro > 2
 - Ida e volta por quadro em média 0,5 a 0,6 ms nos dois caminhos.
 - A primeira execução `direto` parou de apresentar após ~10 s (0 fps até o fim, 3 `CreateDevice`) e precisou ser encerrada à força. A repetição com a mesma configuração foi normal. Causa **não identificada**; [hipótese] perda de foco em tela cheia.
 - As outras seis execuções saíram com código 0.
+- As duas anomalias de encerramento até aqui (esta e o `0xC0000409` da 4.1) vieram depois de `CreateDevice` repetido.
 
 Logs: `build/logs/shvr-4.2-*.log` (locais, fora do git).
 
@@ -100,11 +101,19 @@ Logs: `build/logs/shvr-4.2-*.log` (locais, fora do git).
 
 1. No app Virtual Desktop, escolher 72 fps antes de conectar.
 2. Abrir o jogo e olhar o menu por ~20 s.
-3. Carregar um save e andar ~1 min. Fluido?
+3. Carregar um save e andar ~1 min. Fluido? Se não aparecer imagem em ~10 s, ou ela congelar, apertar `F8` (caminho da 4.1); se ainda assim nada, `F7`.
 4. `F8` (caminho `direto`), andar ~30 s, `F8` de novo. Dá para notar a diferença?
 5. `F7` (plano), olhar, `F7` de novo. Qual é melhor?
-6. Se o jogo tiver ajuste de brilho/gamma, mudar e ver se a imagem no headset muda.
+6. Mudar o brilho (gamma) nas opções do jogo e ver se a imagem no headset muda (`setup.ini`: `gamma`, de -1 a 1).
 7. Comparar cor e brilho com o monitor; julgar tamanho, distância e conforto.
 8. Sair pelo menu do jogo.
 
-Não se sabe se o jogo usa `F7` ou `F8`; se usar, dá para trocar no `shvr.ini`.
+**Se o headset ficar parado mesmo com `F8`** (a thread XR pode ter saído), fechar o jogo e acrescentar ao fim do `shvr.ini` da pasta do jogo:
+
+```
+Decouple=0
+Curved=0
+RefreshRate=0
+```
+
+No `setup.ini` do jogo, `F7` e `F8` só aparecem como `f7_0`/`f8_0`, sem ação nomeada — observado. [hipótese] Não colidem. Se colidirem, acrescentar `CurveKey=<código>` ou `PathKey=<código>` ao `shvr.ini`.
