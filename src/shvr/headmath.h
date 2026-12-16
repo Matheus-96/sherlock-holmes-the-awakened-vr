@@ -70,12 +70,11 @@ inline void Compose(const float game[12], const Pose& rel, float out[12]) {
     for (int i = 0; i < 12; ++i) out[i] = m[i];
 }
 
-// Gira a base do transform (direita, cima, tras) em torno do Y do mundo, sem mexer na posicao. E o
-// que o andar le: a frente do corpo passa a ser a da cabeca.
-inline void TurnBasis(float xf[12], float yaw) {
+// Gira um vetor do mundo em torno do Y. E a direcao do passo do andar.
+inline void TurnVector(float v[3], float yaw) {
     float q[4];
     YawQuat(yaw, q);
-    for (int i = 0; i < 3; ++i) Rotate(q, xf + 3 * i, xf + 3 * i);
+    Rotate(q, v, v);
 }
 
 // Pose "child" expressa dentro de "parent" (olho dentro da cabeca).

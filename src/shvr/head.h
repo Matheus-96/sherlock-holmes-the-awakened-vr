@@ -19,8 +19,8 @@ void Load(HMODULE self);  // [Head] do shvr.ini
 const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time);
 // Substitui o RenderFrame do jogo: uma passada, ou uma por olho.
 bool RenderFrame(const Engine& game, void* core);
-// Saida de 0x411220: quando o chamador e o andar, a base que ele le ganha o yaw da cabeca.
-void ControllerView(float* xf, DWORD ret);
+// Depois de calculada a direcao do passo (path 0 = 0x5866A0, 1 = 0x584AB0): soma o yaw da cabeca.
+void WalkDirection(float* dir, int path);
 // Dentro de 0x4F30E0: alarga o FOV e troca o aspecto enquanto a vista segue a cabeca.
 void BeforeFov(const BYTE* cam, float* fovDeg);
 void AfterFov();

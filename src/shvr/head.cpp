@@ -10,8 +10,6 @@ namespace head {
 namespace {
 
 const DWORD kPerFrameCamSet = 0x004F3A1F;  // retorno do CamSet do update por quadro
-// retornos de 0x411220 dentro do andar (0x585520 e 0x589A70): a frente do corpo sai dali
-const DWORD kWalkReturns[] = {0x00585545, 0x00589AC0};
 const int kModeGame = 1, kSourceController = 4;
 const ULONGLONG kEnterMs = 150;  // gameplay estavel por este tempo antes de a vista seguir a cabeca
 const float kDeg = 57.29578f;
@@ -40,7 +38,7 @@ float g_orig[12], g_out[12];
 bool g_haveOut = false;
 
 std::atomic<float> g_gameYawDeg{0}, g_headYawDeg{0};
-std::atomic<long> g_walkTurns{0};
+std::atomic<long> g_walkSteps[2];
 std::atomic<long> g_applied{0}, g_stereoFrames{0}, g_pass1Us{0}, g_pass2Us{0};
 
 // Por que a camera nao segue a cabeca neste quadro (nullptr = segue).
@@ -230,11 +228,12 @@ const float* CamSet(BYTE* cam, const float* xf, DWORD ret, const double* time) {
     }
 }
 
-void ControllerView(float* xf, DWORD ret) {
-    if (g_bodyYaw == 0 || (ret != kWalkReturns[0] && ret != kWalkReturns[1])) return;
+void WalkDirection(float* dir, int path) {
+    if (g_bodyYaw == 0) return;
     __try {
-        headmath::TurnBasis(xf, g_bodyYaw);
-        ++g_walkTurns;
+        if (dir[0] == 0 && dir[1] == 0 && dir[2] == 0) return;  // parado
+        headmath::TurnVector(dir, g_bodyYaw);
+        ++g_walkSteps[path];
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_bodyYaw = 0;
     }
@@ -370,12 +369,12 @@ void LogSecond() {
     const long n = g_applied.exchange(0);
     const long s = g_stereoFrames.exchange(0);
     const long p1 = g_pass1Us.exchange(0), p2 = g_pass2Us.exchange(0);
-    const long walk = g_walkTurns.exchange(0);
+    const long walkA = g_walkSteps[0].exchange(0), walkB = g_walkSteps[1].exchange(0);
     // yawjogo com o mouse parado tem de ficar parado: se andar sozinho, a vista esta realimentando.
-    // andar = passos do corpo virados pela cabeca
+    // andar = passos virados pela cabeca, por caminho (0x5866A0 / 0x584AB0)
     if (n)
-        Log("cabeca: quadros=%ld yawjogo=%.2f yawcabeca=%.2f andar=%ld", n, g_gameYawDeg.load(),
-            g_headYawDeg.load(), walk);
+        Log("cabeca: quadros=%ld yawjogo=%.2f yawcabeca=%.2f andar=%ld/%ld", n, g_gameYawDeg.load(),
+            g_headYawDeg.load(), walkA, walkB);
     if (s) Log("estereo: quadros=%ld passada1=%.2fms passada2=%.2fms", s, p1 / 1000.0 / s, p2 / 1000.0 / s);
 }
 

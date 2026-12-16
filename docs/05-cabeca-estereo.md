@@ -268,21 +268,33 @@ Esperado: imagem menos nítida que a ideal (cada olho sai do backbuffer 1280x102
 
 **Andar**
 
-- `0x411220` recebe o controller em EBX, a saída (3x4: direita, cima, trás, posição) em EDI e um ponteiro de tempo na pilha (`ret 4`).
-- Chamadores: três da câmera (`0x4F16D0`, `0x4F2140`, `0x4F3780`) e dois do andar (`0x585520`, retorno `0x585545`; `0x589A70`, retorno `0x589AC0`).
-- `0x589A70` achata a fileira “trás”, vira a frente do corpo (modelo `+0x38`) para ela e só então calcula o passo (`0x5866A0`, direção pelas teclas). [hipótese] `0x585520` faz o mesmo para outro tipo de controller.
+- `0x411220` recebe o controller em EBX, a saída (3x4: direita, cima, trás, posição) em EDI e um ponteiro de tempo na pilha (`ret 4`). O andar (`0x585520` e `0x589A70`) o chama e vira o corpo para o yaw da câmera a cada quadro, mesmo parado.
+- A direção do passo sai de uma função por tipo de personagem: `0x5866A0` (chamada só por `0x589A70`) e `0x584AB0` (só por `0x585520`). Componente em EAX, vetor de saída em ESI, sem argumentos na pilha. [hipótese] Só um dos dois é o do jogador.
+- A orientação do corpo/modelo volta para a câmera: `0x621730`, `0x4F3330` (entrada do blender) e `0x5860F0` leem o transform do modelo e o gravam no controller (`0x4428D0`).
 
 ### Como funciona
 
-- Hook em `0x411220`: depois do original, se o retorno é um dos dois do andar, a base da saída gira pelo yaw da cabeça (`headmath::TurnBasis`). A câmera não passa por aí, então o yaw não soma duas vezes e não há realimentação.
+- Hook em `0x5866A0` e `0x584AB0`: depois do original, o vetor do passo gira pelo yaw da cabeça (`headmath::TurnVector`). Câmera, controller e corpo não mudam.
+- Alternativa descartada: girar a saída de `0x411220` no andar. Vira o corpo junto, e os pontos acima copiariam esse yaw para a câmera, somando-o duas vezes. [hipótese] Não chegou a rodar em gameplay.
 - O yaw vale só enquanto a vista segue a cabeça (o do quadro anterior). Fora disso o andar é o do jogo.
-- Chave `[Head] BodyYaw` (1; 0 = corpo como no jogo). A linha `cabeca:` do log ganhou `andar=` (passos do corpo virados no segundo).
+- Chave `[Head] BodyYaw` (1; 0 = como no jogo). A linha `cabeca:` do log ganhou `andar=A/B` (passos virados no segundo, por caminho).
 
 ### Testado sem headset — observado (2026-12-15)
 
-- `headtest`: a base gira como a vista, a posição não muda, e com pitch do mouse só o yaw soma.
-- Menu (`build/logs/shvr-5.1-yaw-menu.log`): hook `MH_OK`, 72 fps, saída 0.
+- `headtest`: o passo à frente e o lateral giram como a vista.
+- Menu (`build/logs/shvr-5.1-yaw-menu.log`): hooks `MH_OK`, 72 fps, saída 0.
 - **NÃO testado:** andar em gameplay.
+
+### Roteiro na tela (sem headset)
+
+No `shvr.ini` instalado, `TestYawDeg=30` (vista 30° à esquerda); voltar para 0 depois.
+
+1. Carregar um save, parar e apertar `W`: anda reto para o centro da tela, não na diagonal? Testar `S`, `A`, `D`.
+2. Girar com o mouse e repetir.
+3. Ter uma conversa, voltar e conferir que a vista não girou sozinha.
+4. Sair pelo menu.
+
+No log, `andar=A/B` mostra qual dos dois caminhos é o do jogador.
 
 ### Roteiro no headset
 
