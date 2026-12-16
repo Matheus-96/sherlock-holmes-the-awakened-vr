@@ -470,6 +470,7 @@ const head::Engine kEngine = {CallRenderFrame, CallCamSet};
 
 int __cdecl OnRenderFrame(void* core) {
     probe::Event("RenderFrame", reinterpret_cast<DWORD>(core), 0);
+    body::BeginFrame();
     const int ok = head::RenderFrame(kEngine, core);
     body::EndFrame();
     return ok;

@@ -71,9 +71,11 @@ const BYTE* g_bonesArray = nullptr;
 int g_collapse[kMaxBones];
 int g_collapseCount = 0;
 
-BYTE* g_collapsedActor = nullptr;  // matrizes colapsadas neste RenderFrame, a devolver
+BYTE* g_collapsedActor = nullptr;  // dono das matrizes guardadas, a devolver no fim do RenderFrame
 float g_saved[kMaxBones][kMatrixFloats];
-LONG g_frame = 0, g_collapsedFrame = -1;
+bool g_savedValid[kMaxBones];
+LONG g_frame = 0;        // RenderFrames terminados
+LONG g_seenFrame = -2;   // ultimo RenderFrame em que a visibilidade mostrou o corpo
 volatile LONG g_collapsedBones;
 
 bool KeptBone(const char* name) {
@@ -105,22 +107,38 @@ bool ResolveBones(BYTE* actor) {
     return g_collapseCount > 0;
 }
 
-// Dentro da visibilidade, com o corpo mostrado: a primeira passada do RenderFrame guarda e colapsa;
-// as seguintes (o outro olho) encontram tudo ja colapsado.
+bool ZeroBasis(const float* m) {
+    for (int i = 0; i < 9; ++i)
+        if (m[i] != 0.0f) return false;
+    return true;
+}
+
+// Idempotente: so guarda e colapsa os ossos cuja base nao esta zerada. Roda no comeco do RenderFrame
+// (BeginFrame, os dois olhos) e de novo na visibilidade: se o jogo refez as matrizes no meio do quadro,
+// colapsa de novo e guarda os valores novos, que sao os devolvidos no fim.
 void CollapseBones(BYTE* actor) {
     if (!g_armsOnly) return;
-    if (g_collapsedActor && g_collapsedFrame == g_frame) return;
-    g_collapsedActor = nullptr;  // de um RenderFrame sem EndFrame: o jogo ja refez as matrizes
+    if (g_collapsedActor != actor) {  // outro ator, ou um RenderFrame sem EndFrame: nada a devolver
+        g_collapsedActor = nullptr;
+        memset(g_savedValid, 0, sizeof(g_savedValid));
+    }
+    const BYTE* before = g_bonesArray;
     if (!ResolveBones(actor)) return;
+    if (g_bonesArray != before) memset(g_savedValid, 0, sizeof(g_savedValid));
     BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+    int n = 0;
     for (int k = 0; k < g_collapseCount; ++k) {
         float* m = reinterpret_cast<float*>(bones + g_collapse[k] * kBoneStride + 0x154);
+        if (ZeroBasis(m)) continue;
         memcpy(g_saved[k], m, sizeof(g_saved[k]));
+        g_savedValid[k] = true;
         memset(m, 0, 9 * sizeof(float));  // base 3x3; a posicao (m[9..11]) fica
+        ++n;
     }
-    g_collapsedActor = actor;
-    g_collapsedFrame = g_frame;
-    InterlockedExchangeAdd(&g_collapsedBones, g_collapseCount);
+    if (n) {
+        g_collapsedActor = actor;
+        InterlockedExchangeAdd(&g_collapsedBones, n);
+    }
 }
 
 const char* ActorName(BYTE* actor) {
@@ -218,7 +236,10 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
         for (int k = 0; k < hiddenCount; ++k)
             *reinterpret_cast<DWORD*>(parts + hidden[k] * kPartStride + 0xC) |= kShown;
         if (hiddenCount) InterlockedExchangeAdd(&g_partsHidden, hiddenCount);
-        if (*reinterpret_cast<const DWORD*>(actor + 0x148) & 0x4) CollapseBones(actor);  // vai ser desenhado
+        if (*reinterpret_cast<const DWORD*>(actor + 0x148) & 0x4) {  // vai ser desenhado
+            g_seenFrame = g_frame;
+            CollapseBones(actor);
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     return result;
@@ -250,6 +271,20 @@ void Load(HMODULE self) {
         g_armsOnly, g_keepClavicles);
 }
 
+void BeginFrame() {
+    // O ator do quadro anterior, se a visibilidade mostrou o corpo nele. Colapsar antes da 1a passada
+    // nao depende da ordem visibilidade/skinning dentro de cada passada.
+    if (!g_show || !g_armsOnly || !g_ready || g_seenFrame != g_frame - 1) return;
+    BYTE* actor = const_cast<BYTE*>(g_actor);
+    if (!actor || *kCamMode != kModeGame || !(*kCamFlags & kFirstPerson)) return;
+    __try {
+        if (!(*reinterpret_cast<const DWORD*>(actor + 0x148) & kMainCharacter)) return;
+        if (*reinterpret_cast<BYTE* const*>(actor + 0x520) != g_bonesArray) return;  // ator trocado
+        CollapseBones(actor);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 void EndFrame() {
     ++g_frame;
     BYTE* actor = g_collapsedActor;
@@ -259,9 +294,11 @@ void EndFrame() {
         BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
         if (bones != g_bonesArray) return;  // o vetor mudou dentro do quadro: nao escreve
         for (int k = 0; k < g_collapseCount; ++k)
-            memcpy(bones + g_collapse[k] * kBoneStride + 0x154, g_saved[k], sizeof(g_saved[k]));
+            if (g_savedValid[k])
+                memcpy(bones + g_collapse[k] * kBoneStride + 0x154, g_saved[k], sizeof(g_saved[k]));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+    memset(g_savedValid, 0, sizeof(g_savedValid));
 }
 
 void Install() {

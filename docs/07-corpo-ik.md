@@ -414,7 +414,7 @@ O usuário jogou em 1ª pessoa, andou, olhou para as mãos, foi para 3ª pessoa 
   - skinning: `0x4B4836` → `0x460E40`.
   - A 1ª e a 2ª chamada do quadro têm a mesma pilha: as duas vêm de dentro do desenho do quadro, uma por passada de `RenderFrame`. O backtrace não passou do `game.exe` (frames sem ponteiro de quadro), então o `shvr.asi` não aparece. O que prova a causa é a contagem: 1× sem estéreo, 2× com estéreo.
 - **Consequência para a IK:**
-  - o skinning (`0x460E40` → `0x47F6E0`, na CPU) roda **dentro** de cada passada de `RenderFrame`, depois da atualização do esqueleto;
+  - o skinning (`0x460E40` → `0x47F6E0`, na CPU) roda **dentro** de cada passada de `RenderFrame`; [hipótese] depois da atualização do esqueleto (`0x4FEE80` não foi medido nesta sessão);
   - escrever os ossos (`+0x154`) no começo de `head::RenderFrame`, antes da primeira passada, vale para os dois olhos, e com a pose do controle mais fresca do quadro;
   - o skinning do Sherlock roda duas vezes por quadro em estéreo. O custo é de um personagem.
 
@@ -479,10 +479,15 @@ O usuário prefere esconder o corpo e manter só os braços. Implementado; **nã
 - Ossos mantidos: `upperarm`, `forearm`, `hand`, `finger*` e, com `KeepClavicles=1` (padrão), as clavículas. `bip01` e `root` ficam como estão (sem vértices).
 - Nos demais (pélvis, coluna, pescoço, cabeça, pernas, rosto), a base 3x3 da matriz `+0x154` vai a zero e a posição fica. Os vértices colapsam sobre a junta do próprio osso. Tronco, pernas e cabeça viram linhas sobre o esqueleto, com triângulos de área zero.
 - Quando:
-  - dentro da visibilidade (`0x4641E0`), depois do original, se o corpo vai ser desenhado (`+0x148` bit `0x4`);
-  - a primeira passada do `RenderFrame` guarda as matrizes e colapsa; a segunda (o outro olho) já as encontra colapsadas;
-  - as matrizes originais voltam no fim do `RenderFrame` (`body::EndFrame` em `OnRenderFrame`). A lógica do jogo (anexos, "olhar para", luz da cabeça) não vê a mudança. A luz `shadow_omni_light` usa a posição de `bip01 head`, que não muda.
-- Ordem dentro do desenho (observado em `0x446540`): para cada contexto, o método `+0xC` (visibilidade, retorno `0x44667E` → `0x46A2E0`) roda antes do `+0x8` (desenho). [hipótese] O skinning (`0x4B4720` → `0x460E40`) está dentro do `+0x8`; as contagens iguais de visibilidade e skinning por passada combinam com isso.
+  - no começo do `RenderFrame`, antes da primeira passada (`body::BeginFrame` em `OnRenderFrame`), para o ator cujo corpo a visibilidade mostrou no quadro anterior, em `Game` com a câmera em 1ª pessoa. Vale para os dois olhos e não depende da ordem visibilidade/skinning dentro de cada passada;
+  - de novo dentro da visibilidade (`0x4641E0`), depois do original, se o corpo vai ser desenhado (`+0x148` bit `0x4`). O colapso é idempotente: só guarda e zera os ossos cuja base não está zerada. Se o jogo refizer as matrizes no meio do quadro, colapsa de novo e guarda os valores novos. No primeiro quadro em 1ª pessoa é só esta chamada que age;
+  - as matrizes guardadas voltam no fim do `RenderFrame` (`body::EndFrame`). A lógica do jogo (anexos, "olhar para", luz da cabeça) não vê a mudança. A luz `shadow_omni_light` usa a posição de `bip01 head`, que não muda.
+- Ordem dentro do desenho, por isso o colapso no começo do quadro:
+  - observado em `0x446540`: para cada contexto, o método `+0xC` (visibilidade, retorno `0x44667E` → `0x46A2E0`) roda antes do `+0x8` (desenho);
+  - o skinning (`0x4B4836`) está em `0x4B4720`, chamado por `0x4B4390` e `0x4B4B40`. Ele percorre objetos e despacha pela vtable `+0x3C/+0x40/+0x44/+0x48`; não está claro se está dentro do `+0x8` do mesmo contexto;
+  - observado na segunda sessão: o skinning rodou 2× por quadro também com o corpo **não** visível (`+0x148` sem `0x4`). Ele não depende da visibilidade e pode vir antes dela em alguma passada.
+- [hipótese] `0x4FEE80` (atualização do esqueleto) não roda dentro do `RenderFrame`. Se rodar, a chamada dentro da visibilidade cobre o caso das passadas seguintes.
+- Nenhum código do mod lê os ossos. [hipótese] Se o jogo ler a rotação de um osso colapsado durante o `RenderFrame` (a câmera em `fps`, a 0,11 m de `bip01 head`), ela sai zerada; testar se a vista fica torta ou deslocada.
 - Risco:
   - vértices com peso dividido entre um osso mantido e um colapsado (ombro, axila) esticam até a junta colapsada;
   - com `KeepClavicles=1` aparecem pedaços do ombro;
