@@ -168,7 +168,7 @@ Roteiro com um F11 antes de cada passo. A coluna "passo" é o roteiro pedido ao 
 
 - **3ª pessoa é o modo `3d`** (câmeras automáticas por área). Em 1ª pessoa o modo é `Game`.
 - [relato] A cutscene veio junto da conversa (marca 5). Na sessão, ela usou o modo `Dialog` com o blender (fonte 5); não se viu o modo `Player` nem `Movie`. Outras cutscenes podem usar outros modos [hipótese].
-- **Telas 2D não trocam o modo de câmera.** Nelas o `Present` segue a ~75/s e CamSet e RenderScene ficam em 0. [hipótese] Serve para o mod escolher o painel (Fase 5).
+- ~~Telas 2D não trocam o modo de câmera.~~ **Corrigido na 5.1** (`05-cabeca-estereo.md`): trocam para `Stillframe` (6); o log antigo só lia o modo dentro do CamSet, que não roda nelas. Nelas o `Present` segue a ~75/s e CamSet e RenderScene ficam em 0. [hipótese] Serve para o mod escolher o painel (Fase 5).
 - Houve também trechos sem nenhum quadro (de 3 a 7 s), [hipótese] janela sem foco.
 
 Logs: `build/logs/shvr-sessao5.log` e `game-sessao5.log` (locais, fora do git).
