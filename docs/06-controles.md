@@ -63,10 +63,13 @@ Cada passo deve ficar separado por uma linha `MARK n`.
 
 ### Picking: o que se sabe até aqui (sonda 1, parcial)
 
-- observado: o jogo é scriptado em **Lua via luabind**. `FUN_005d1a90` registra no Lua a tabela de funções do jogo (`picker_enable`, `catchAim`, `alignAim`, `testObjectAim`, `getActionName`, `getActionModel`, `getActionLayer`, `getCursorInCurrentArea`, `distance2object`, `enum_obj`, `setCameraPose`, `set_fps_pose`, `set_fps_offset`, `setMainCharacter`, `collision`, `object`, ...) e um laço de nomes de evento a partir de `onMouseOver` (`0x782070` a `0x7820d0`). `onPickerOver` e `onPickerOut` são nomes de evento de script, presentes em ~36 tabelas de classe.
-- **Conclusão provisória [hipótese]:** a escolha do objeto sob o cursor é **do motor** (um "picker" com `picker_enable`), que dispara `onPickerOver`/`onPickerOut` nos objetos; o clique (`special0`) age sobre o que o picker marcou. Então mover o cursor virtual do jogo (mouse relativo, já injetável) basta para apontar. Não achei ainda a função nativa do picker nem o alcance.
-- **Aviso:** a decompilação do registro luabind encadeia `name -> handler` com defasagem de um; **não** associar nome a handler pela ordem do pseudocódigo (lição: `0x5d17d0` e `0x5d0ec0` não são `testObjectAim` e `catchAim`; um é efeito de câmera, o outro alinha o ponto de mira da cena).
-- Os scripts Lua (com as regras de alcance e de interação) ficam no `game.pak`, comprimido (zlib). Ainda não extraído.
+- observado: o jogo é scriptado em **Lua via luabind**. `FUN_005d1a90` registra uma tabela de funções para os scripts: `picker_enable`, `catchAim`, `alignAim`, `testObjectAim`, `getActionName`, `getActionModel`, `getActionLayer`, `getCursorInCurrentArea`, `distance2object`, `enum_obj`, `enum_obj_find`, `setCameraPose`, `set_fps_pose`, `set_fps_offset`, `setMainCharacter`, `collision`, `object`, `link_objects`, entre outras; mais um laço que registra nomes de evento a partir de `onMouseOver` (`0x782070` até `0x7820d0`).
+- observado: **`picker_enable` é registrado com um handler vazio** (`0x491650` é só `return`). O script não liga nem desliga o picker; ele não é a peça que escolhe o objeto.
+- observado: `onPickerOver` e `onPickerOut` são strings de nome de evento de script (`0x666604`, `0x6665f8`), com 36 referências de dados (`0x6b5674` a `0x7a3cec`). Não sei ainda quem dispara o evento.
+- observado (handlers lidos): `0x5d1380` devolve o nome da área corrente do cursor (`getCursorInCurrentArea`, pelo tamanho `0x189c` por entrada); `0x5d17d0` aplica efeito de câmera (mensagem "Can't set effect [%s] to camera [%s]"); `0x5d0ec0` alinha o ponto de mira da cena (mensagem "Can't align current scene aim point: load scene first") e chama `0x4b5240`, sem chamadores diretos resolvidos.
+- **Aviso:** nas chamadas de registro a partir de `getActionModel`, o handler passado em cada chamada é o da chamada anterior (`&local_c4`/`&local_c8` alternando), então **não** associar nome e handler pela ordem do pseudocódigo. `0x5d17d0` e `0x5d0ec0` não são `testObjectAim` e `catchAim`, como a ordem sugeriria. `testObjectAim` e `catchAim` ficam sem handler identificado.
+- [hipótese] A escolha do objeto sob o cursor é do motor (alvo/mira da cena, `catchAim`/`testObjectAim`) e age sobre o cursor do jogo, que já é movido pelo mouse relativo injetável. Não confirmado: falta achar a função nativa de teste de raio/colisão e o alcance.
+- Os scripts Lua (regras de alcance e interação) ficam no `game.pak`, comprimido (zlib). Ainda não extraído.
 
 ### Pendências
 
