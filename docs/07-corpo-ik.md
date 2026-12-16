@@ -540,7 +540,7 @@ Método: o build da 5.4 instalado (`Show=1`, `ArmsOnly=1`), o jogo no monitor e 
   - distâncias: `upperarm` → `forearm` 0,239 e `forearm` → `hand` 0,256, iguais às do arquivo.
 - Na mão direita em idle, a linha 2 (Z) = (0,611; 0,061; 0,789) no modelo. A palma (−Z) olha para dentro e para trás, contra a coxa, como um braço pendendo.
 - O `upperarm` não se mexe com o idle; a mão esquerda varia 1–2 mm.
-- Na leitura, a câmera trazia giro e inclinação da cabeça, embora o usuário jogasse no monitor. [hipótese] O headset estava ligado e parado sobre a mesa. Isso explica as leituras com cosseno abaixo de 0,9.
+- Na leitura, a câmera trazia giro e inclinação da cabeça, que mudavam de uma leitura para a outra, embora o usuário jogasse no monitor. [hipótese] O headset estava ligado e se mexendo. Isso explica as leituras com cosseno abaixo de 0,9.
 
 ### Skinning: espaço da paleta (observado, assembly de `0x45E0C0`)
 
@@ -571,6 +571,7 @@ Código no branch, compilado; **não testado no jogo**. Testes da matemática em
   - braço: X para o cotovelo, Z para onde o antebraço dobra, Y = dobradiça. Antebraço: X para o pulso, a mesma dobradiça. A mão recebe os eixos do alvo;
   - `ForearmTwist` (padrão 0,5): fração do giro da mão em torno do antebraço que o antebraço acompanha, medido em relação ao giro que a animação já tem. [hipótese] Reduz a torção do pulso; julgar no headset.
   - Dedos: cada descendente de `hand` (pai em `+0x1C8`) mantém a posição e os eixos relativos à mão animada (`armik::Rebase`). O idle dos dedos continua.
+- **Ajuste sem reabrir o jogo:** com `ArmIK=1`, o mod confere a data do `shvr.ini` uma vez por segundo e relê `HandPitchDeg`, `WristOffsetCm`, `ForearmTwist` e `ArmIKTestCm` quando ela muda. O log `corpo: IK …` sai só quando um desses valores muda; a calibração do giro também grava no ini. `Show` e `ArmIK` só valem ao abrir.
 - **Teste sem headset:** `ArmIKTestCm` > 0 põe grips falsos parados à frente da câmera do jogo: a essa distância, 20 cm para o lado, 35 cm abaixo, cabo para a frente. Um controle com pose tem prioridade.
 - **Log:**
   - uma vez: `corpo: IK braco l/r: upperarm=… forearm=… hand=… dedos=15`;

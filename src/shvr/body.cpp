@@ -437,6 +437,38 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
     return result;
 }
 
+char g_iniPath[MAX_PATH];
+FILETIME g_iniTime{};
+
+// Ajustes da IK, lidos ao abrir e de novo quando o shvr.ini muda (BeginFrame, thread do jogo).
+// Valores com sinal ou fracao: lidos como texto.
+void LoadArmTuning() {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (GetFileAttributesExA(g_iniPath, GetFileExInfoStandard, &a)) g_iniTime = a.ftLastWriteTime;
+    char text[64];
+    GetPrivateProfileStringA("Body", "HandPitchDeg", "45", text, sizeof(text), g_iniPath);
+    const float pitchDeg = static_cast<float>(atof(text));
+    g_ikPitch = pitchDeg * kDegToRad;
+    GetPrivateProfileStringA("Body", "WristOffsetCm", "-6,0,3", text, sizeof(text), g_iniPath);
+    float w[3] = {-6, 0, 3};
+    if (sscanf_s(text, "%f , %f , %f", &w[0], &w[1], &w[2]) != 3) {
+        w[0] = -6, w[1] = 0, w[2] = 3;
+        Log("corpo: WristOffsetCm ilegivel, usando -6,0,3");
+    }
+    for (int i = 0; i < 3; ++i) g_ikWrist[i] = w[i] / 100;
+    GetPrivateProfileStringA("Body", "ForearmTwist", "0.5", text, sizeof(text), g_iniPath);
+    g_ikTwist = static_cast<float>(atof(text));
+    GetPrivateProfileStringA("Body", "ArmIKTestCm", "0", text, sizeof(text), g_iniPath);
+    g_ikTestCm = static_cast<float>(atof(text));
+    // o shvr.ini tambem muda pelo CountsPerDeg da calibracao do giro: so loga o que mudou aqui
+    static float last[6] = {1e9f};
+    const float now[6] = {pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm};
+    if (!memcmp(last, now, sizeof(now))) return;
+    memcpy(last, now, sizeof(now));
+    Log("corpo: IK HandPitchDeg=%.0f WristOffsetCm=%.1f,%.1f,%.1f ForearmTwist=%.2f ArmIKTestCm=%.0f", pitchDeg,
+        w[0], w[1], w[2], g_ikTwist, g_ikTestCm);
+}
+
 }  // namespace
 
 void Load(HMODULE self) {
@@ -459,27 +491,25 @@ void Load(HMODULE self) {
     }
     g_armsOnly = GetPrivateProfileIntA("Body", "ArmsOnly", 1, path) != 0;
     g_keepClavicles = GetPrivateProfileIntA("Body", "KeepClavicles", 1, path) != 0;
-    // valores com sinal ou fracao: lidos como texto
-    char text[64];
     g_armIK = GetPrivateProfileIntA("Body", "ArmIK", 0, path) != 0;
-    GetPrivateProfileStringA("Body", "HandPitchDeg", "45", text, sizeof(text), path);
-    const float pitchDeg = static_cast<float>(atof(text));
-    g_ikPitch = pitchDeg * kDegToRad;
-    GetPrivateProfileStringA("Body", "WristOffsetCm", "-6,0,3", text, sizeof(text), path);
-    float w[3] = {-6, 0, 3};
-    if (sscanf_s(text, "%f , %f , %f", &w[0], &w[1], &w[2]) != 3) Log("corpo: WristOffsetCm ilegivel, usando -6,0,3");
-    for (int i = 0; i < 3; ++i) g_ikWrist[i] = w[i] / 100;
-    GetPrivateProfileStringA("Body", "ForearmTwist", "0.5", text, sizeof(text), path);
-    g_ikTwist = static_cast<float>(atof(text));
-    GetPrivateProfileStringA("Body", "ArmIKTestCm", "0", text, sizeof(text), path);
-    g_ikTestCm = static_cast<float>(atof(text));
-    Log("corpo: Show=%d HideParts=%d nomes ArmsOnly=%d KeepClavicles=%d", g_show, g_hideNameCount,
-        g_armsOnly, g_keepClavicles);
-    Log("corpo: ArmIK=%d HandPitchDeg=%.0f WristOffsetCm=%.1f,%.1f,%.1f ForearmTwist=%.2f ArmIKTestCm=%.0f", g_armIK,
-        pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm);
+    Log("corpo: Show=%d HideParts=%d nomes ArmsOnly=%d KeepClavicles=%d ArmIK=%d", g_show, g_hideNameCount,
+        g_armsOnly, g_keepClavicles, g_armIK);
+    strcpy_s(g_iniPath, path);
+    LoadArmTuning();
 }
 
 void BeginFrame() {
+    if (g_armIK) {  // ajuste da mao sem reabrir o jogo: rele quando o shvr.ini muda
+        static ULONGLONG checked = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (now - checked >= 1000) {
+            checked = now;
+            WIN32_FILE_ATTRIBUTE_DATA a;
+            if (GetFileAttributesExA(g_iniPath, GetFileExInfoStandard, &a) &&
+                CompareFileTime(&a.ftLastWriteTime, &g_iniTime) != 0)
+                LoadArmTuning();
+        }
+    }
     // O ator do quadro anterior, se a visibilidade mostrou o corpo nele. Colapsar e resolver a IK antes
     // da 1a passada nao depende da ordem visibilidade/skinning dentro de cada passada.
     if (!g_show || (!g_armsOnly && !g_armIK) || !g_ready || g_seenFrame != g_frame - 1) return;
