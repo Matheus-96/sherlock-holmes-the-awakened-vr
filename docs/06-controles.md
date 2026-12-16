@@ -61,8 +61,16 @@ Cada passo deve ficar separado por uma linha `MARK n`.
 - Leitor de entrada: `FUN_004136a0` (`0x004136A0`, contém `game.exe+0x1379C`). Faz `Acquire` (vtable `+0x1C`), `Poll` (`+0x64`) e `GetDeviceData` (`+0x28`) com `cbObj=0x14`, buffer de 500. Cada evento passa por `FUN_004119c0` (traduz o offset DirectInput num código do jogo; `0x9A` = ignorado). Códigos `0` a `4`: eixos do mouse (`0,2` = X, `1,3` = Y, `4` = roda), com valor ignorado se `|v| > 1000`; viram `FUN_00413420`/`FUN_00426320` (X,Y) e `FUN_00415350`/`FUN_00413460` (roda). Códigos `>= 5`: botões/teclas, empilhados numa fila `{codigo, pressionado = (data>>7)&1, tempo}` consumida depois.
 - Mensagem de erro `Failed map virtual button [special0] to setup` em `0x4155F9` (referência única): o mapeamento ação → tecla é feito ali, a partir de `setup.ini`. `btnSpecial0` (nome de script) tem referência única em `0x4284A6`.
 
+### Picking: o que se sabe até aqui (sonda 1, parcial)
+
+- observado: o jogo é scriptado em **Lua via luabind**. `FUN_005d1a90` registra no Lua a tabela de funções do jogo (`picker_enable`, `catchAim`, `alignAim`, `testObjectAim`, `getActionName`, `getActionModel`, `getActionLayer`, `getCursorInCurrentArea`, `distance2object`, `enum_obj`, `setCameraPose`, `set_fps_pose`, `set_fps_offset`, `setMainCharacter`, `collision`, `object`, ...) e um laço de nomes de evento a partir de `onMouseOver` (`0x782070` a `0x7820d0`). `onPickerOver` e `onPickerOut` são nomes de evento de script, presentes em ~36 tabelas de classe.
+- **Conclusão provisória [hipótese]:** a escolha do objeto sob o cursor é **do motor** (um "picker" com `picker_enable`), que dispara `onPickerOver`/`onPickerOut` nos objetos; o clique (`special0`) age sobre o que o picker marcou. Então mover o cursor virtual do jogo (mouse relativo, já injetável) basta para apontar. Não achei ainda a função nativa do picker nem o alcance.
+- **Aviso:** a decompilação do registro luabind encadeia `name -> handler` com defasagem de um; **não** associar nome a handler pela ordem do pseudocódigo (lição: `0x5d17d0` e `0x5d0ec0` não são `testObjectAim` e `catchAim`; um é efeito de câmera, o outro alinha o ponto de mira da cena).
+- Os scripts Lua (com as regras de alcance e de interação) ficam no `game.pak`, comprimido (zlib). Ainda não extraído.
+
 ### Pendências
 
+- **Picking, continuação:** achar quem dispara `onPickerOver` (índice do evento na tabela `0x782070`) e a função de raio/teste de colisão sob o cursor; extrair os scripts Lua do `game.pak` para ver o alcance de interação.
 - **Como o jogo escolhe o objeto sob o cursor** (alcance, raio, função de picking): partir do consumidor de `special0` (`0x4284A6`) e da fila do leitor. Não analisado ainda.
 - Se o corpo do Sherlock é desenhado em 1ª pessoa e como isolar as mãos (`chr_sherlock_body`).
 - O `WM_CHAR` do texto: sem dado (ver resultados da sonda de entrada).
