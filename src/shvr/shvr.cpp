@@ -11,6 +11,7 @@
 #include <cstring>
 #include <MinHook.h>
 
+#include "body.h"
 #include "controls.h"
 #include "head.h"
 #include "inputprobe.h"
@@ -346,6 +347,7 @@ DWORD WINAPI SummaryThread(void*) {
         LogSecond(MsBetween(last, now) / 1000);
         head::LogSecond();
         inputprobe::LogSecond();
+        body::LogSecond();
         last = now;
     }
 }
@@ -468,7 +470,10 @@ const head::Engine kEngine = {CallRenderFrame, CallCamSet};
 
 int __cdecl OnRenderFrame(void* core) {
     probe::Event("RenderFrame", reinterpret_cast<DWORD>(core), 0);
-    return head::RenderFrame(kEngine, core);
+    body::BeginFrame();
+    const int ok = head::RenderFrame(kEngine, core);
+    body::EndFrame();
+    return ok;
 }
 
 // RenderFrame nao tem argumentos de pilha e o chamador ignora os demais registradores volateis.
@@ -665,6 +670,7 @@ void HookGame() {
         }
         Hook(h.name, target, h.detour, h.original);
     }
+    body::Install();  // opcional: so com [Body] Show=1
 }
 
 // ---------------------------------------------------------------- Direct3D 9
@@ -879,6 +885,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     head::Load(self);
     probe::Load(self);
     controls::Load(self);
+    body::Load(self);
     LoadVideoIni(self, &g_fpsLimit);
     Log("video: FpsLimit=%d", g_fpsLimit);
     MH_STATUS s = MH_Initialize();

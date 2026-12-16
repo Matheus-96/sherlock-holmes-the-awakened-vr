@@ -140,6 +140,8 @@ Regra que economizou retrabalho: **nenhuma fase começa sem autorização; commi
 - IK próprio (2 ossos), gravando pelas funções de nó do jogo **depois** do update dos braços.
 - **Canhoto (Hand=L) é requisito**: espelhar o conjunto braços+arma por reflexão na raiz + culling invertido no desenho. Relevo/binormal das malhas refletidas fica invertido (shaders de skinning); aceito.
 - Premissas de IDs de osso se mostraram erradas duas vezes (mão de apoio "embutida" era outra arma): **confirmar no headset**.
+- **Sherlock (5.4):** a IK escreveu direto na matriz final dos ossos (espaço do modelo), antes da 1ª passada do estéreo, e a animação volta no fim do quadro. Medir com o Frida a transformação do ator e o eixo de cada osso antes de codar deixou a IK certa no primeiro teste no headset.
+- **Esconder ossos zerando a base mexe no culling.** No Sherlock, o volume de culling do corpo é transformado por uma matriz de osso. Com a pélvis colapsada, ele virou um ponto (raio 0), e os braços sumiam quando a pélvis saía da vista. Quando algo some conforme a direção do olhar, procurar o teste de frustum do objeto (sonda no método de teste, filtrando por distância ao jogador).
 - Armas de duas mãos: encaixe por proximidade com histerese (12 cm prende, 20 cm solta), mira pela linha mão-da-arma → mão-de-apoio.
 - Tiro "seguia o olhar" na espingarda: o tiro tinha caminho próprio, não só a origem; corrigir **ambos** (origem e direção).
 
@@ -167,6 +169,8 @@ Regra que economizou retrabalho: **nenhuma fase começa sem autorização; commi
 - **Jogo não termina ao fechar** (processo preso, intermitente): suspeita de thread OpenXR `detach` sem `xrEndSession`/`xrDestroyInstance`. Tratar o encerramento desde cedo.
 - Backups antes de cada instalação (`build/backup/*`), log de cada sessão arquivado.
 - GUI de configuração (PySide6 → exe único) edita o ini preservando comentários; vale quando passam de ~30 chaves.
+- **Sonda de leitura sem compilar:** anexar o Frida ao `game.exe` em execução (hooks de contagem e leitura de memória) responde perguntas de sonda em minutos, sem instalar nem compilar o `shvr.asi` e sem atrapalhar o build de outra tarefa que esteja instalado. Copiar o `shvr.log` antes, porque a sessão o sobrescreve. Na 5.4 (2026-12-16), duas sessões curtas acharam a regra que esconde o corpo e a testaram na tela (`07-corpo-ik.md`). Para mudar o jogo, carregar um script separado, com travas (modo, ator, tempo-limite) e só com o usuário olhando a tela.
+- **Flags lidas por um timer pegam estados do meio do quadro.** Na 5.4, bits que o jogo liga e limpa dentro do quadro pareceram presos e levaram a uma hipótese errada ("a função não roda"). Contar chamadas com hook antes de concluir que algo não roda.
 
 ---
 
