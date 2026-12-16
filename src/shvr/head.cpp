@@ -243,6 +243,13 @@ bool GameView(float xf[12]) {
     return true;
 }
 
+bool HeadPose(headmath::Pose* rel, float game[12]) {
+    if (!g_cam || !g_apply || !g_haveOut) return false;
+    *rel = g_head.rel;
+    memcpy(game, g_orig, sizeof(g_orig));
+    return true;
+}
+
 bool HandPose(int side, headmath::Pose* world) {
     if (side < 0 || side > 1 || !g_cam || !g_apply || !g_haveOut || !g_head.hand[side].valid) return false;
     const headmath::Pose& rel = g_head.hand[side].rel;

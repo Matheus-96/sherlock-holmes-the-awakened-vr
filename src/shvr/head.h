@@ -35,4 +35,7 @@ bool GameView(float xf[12]);
 // instantaneo da cabeca que os olhos usam e o yaw do jogo, como em Compose. false = a vista nao segue a
 // cabeca neste quadro ou o controle nao tem pose. So na thread do jogo, entre o CamSet e o Present.
 bool HandPose(int side, headmath::Pose* world);
+// Cabeca relativa ao recentrar e transform do jogo sem ela, os mesmos que a camera compoe no quadro
+// em desenho: o corpo segue a cabeca por eles (#41). Mesmas condicoes de HandPose.
+bool HeadPose(headmath::Pose* rel, float game[12]);
 }  // namespace head

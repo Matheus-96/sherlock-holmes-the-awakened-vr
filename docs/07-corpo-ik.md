@@ -629,6 +629,33 @@ No `shvr.log`, observado:
 
 Abertura sem headset (09:17): `xrGetSystem` → `XR_ERROR_FORM_FACTOR_UNAVAILABLE` e, logo depois, `ExitProcess(1)`, antes do menu. A abertura seguinte, com o headset conectado, foi normal. [hipótese] Não tem relação com a IK, porque o mod nem tinha passado do `CreateDevice`; fica para conferir se a saída se repete sem headset.
 
+## Corpo segue a cabeça em 6DoF (`[Body] Follow`, 2026-12-16)
+
+Relato do usuário: andando no quarto (room scale), o corpo não acompanha a câmera.
+
+### Causa (observado no código)
+
+- A câmera é `jogo + yaw do jogo · rel.p` (`headmath::Compose`), e as mãos, `jogo + yaw do jogo · mão.rel.p` (`head::HandPose`).
+- O esqueleto fica preso ao ator (`ator+0x20C`), que só anda pelo analógico.
+- Ao andar no quarto, a câmera e os alvos das mãos saem de cima do ator e os ombros ficam onde estavam: corpo para trás, braços esticados (`fora-do-alcance`).
+- O giro também: virar o corpo no quarto sem o analógico deixa os ombros no yaw do jogo, o risco já listado em "Implementação: IK de braço".
+
+### Correção (código; decisão do usuário: posição e giro juntos, com altura)
+
+- Só no desenho, como o colapso e a IK. O ator, a colisão e a lógica do jogo não mudam.
+- No `body::BeginFrame`, antes do colapso e da IK, todos os ossos (`+0x154`, contagem em `+0x528`) recebem um transform rígido do espaço do modelo, `armik::BodyFollow`:
+  - **posição:** o corpo anda o quanto o pescoço andou. Pescoço = `rel.p + rel.q · NeckCm`, menos o mesmo ponto em repouso. Com o pescoço, inclinar só a cabeça (olhar as mãos) não leva os ombros para a frente;
+  - **altura** (`FollowHeight=1`): o corpo desce ao agachar. Com `ArmsOnly=1` os pés afundando não aparecem, e os ombros ficam à mesma distância da câmera;
+  - **giro do tronco:** segue o yaw da cabeça em relação ao do jogo, com zona morta `FollowYawDeg` (padrão 30°): só gira quando a cabeça passa disso. O pivô é o pescoço em repouso. Quando o corpo volta a aparecer, o tronco começa alinhado à cabeça;
+  - o polo do cotovelo da IK gira junto com o tronco.
+- Colapso e IK guardam as matrizes já movidas. No `EndFrame` tudo volta na ordem inversa: IK, colapso e, por último, os ossos originais do seguir.
+- Na visibilidade, antes do colapso e da IK: se a posição de `bip01 pelvis` não é a escrita, o jogo refez o esqueleto no meio do quadro. O mod guarda os ossos novos e move de novo, e a IK refaz pelo teste da mão. [hipótese] O jogo refaz o esqueleto inteiro de uma vez (`0x4FEE80` percorre todos os ossos), então um sentinela basta.
+- Chaves em `[Body]`, todas relidas com o jogo aberto, padrões no código (um `shvr.ini` instalado sem elas já segue a cabeça): `Follow=1`, `FollowHeight=1`, `FollowYawDeg=30` (−1 = tronco no yaw do jogo, 0 = gira junto), `NeckCm=0,-10,8` (direita, cima, trás; 0,0,0 = segue a câmera). [hipótese] Os valores do pescoço e da zona morta são chutes; ajustar no headset.
+- Contas em `tools/iktest` (casos 9 e 10, passam): passo à frente e ao lado, agachar com e sem altura, inclinar só a cabeça, giro de 90° levando o ombro direito para a frente, zona morta.
+- Log por segundo: `seguir: quadros=… refeitos=… corpo (frente cima direita) cm, tronco … graus, cabeca … graus`. O deslocamento é o da origem do modelo; com o tronco girado ele inclui o giro em torno do pescoço.
+- **O que esperar no teste [hipótese]:** dar um passo com as mãos perto do corpo mantém a mão direita a 0,2–0,4 m do ombro no `ik:`, sem `fora-do-alcance`. Antes, um passo levava a distância além de 0,57 m.
+- Fora desta correção: andar no quarto não move o Sherlock no jogo (colisão, gatilhos, alcance de interação). A câmera atravessa paredes como antes.
+
 ## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
 
 No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação de andar (observado na tela na segunda sessão Frida). O que o jogo oferece (estática):

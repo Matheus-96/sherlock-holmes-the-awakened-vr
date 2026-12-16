@@ -249,4 +249,71 @@ inline bool Solve(const float upper[12], const float fore[12], const float hand[
     return true;
 }
 
+// ---------------------------------------------------------------- corpo segue a cabeca (6DoF)
+// A camera e as maos somam a pose do headset (headmath::Compose, head::HandPose), mas o ator so anda
+// pelo analogico. Para o corpo ir junto, todos os ossos recebem um transform rigido no espaco do
+// modelo: m' = m.x*c0 + m.y*c1 + m.z*c2 + t (pontos; direcoes sem t).
+struct Rigid {
+    float c[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // imagens dos eixos X, Y, Z do modelo
+    float t[3] = {0, 0, 0};
+};
+inline void RigidDir(const Rigid& r, const float v[3], float o[3]) {
+    float res[3];
+    for (int i = 0; i < 3; ++i) res[i] = v[0] * r.c[i] + v[1] * r.c[3 + i] + v[2] * r.c[6 + i];
+    for (int i = 0; i < 3; ++i) o[i] = res[i];
+}
+// Matriz de osso (3 linhas de eixos e a posicao).
+inline void RigidBone(const Rigid& r, const float in[12], float out[12]) {
+    float res[12];
+    for (int k = 0; k < 4; ++k) RigidDir(r, in + 3 * k, res + 3 * k);
+    for (int i = 0; i < 3; ++i) res[9 + i] += r.t[i];
+    for (int i = 0; i < 12; ++i) out[i] = res[i];
+}
+
+inline float WrapPi(float a) {
+    while (a > 3.14159265f) a -= 6.2831853f;
+    while (a < -3.14159265f) a += 6.2831853f;
+    return a;
+}
+// Yaw do tronco atras do yaw da cabeca: so gira quando a cabeca passa de "dead" radianos dele.
+inline float FollowYaw(float body, float head, float dead) {
+    const float d = WrapPi(head - body);
+    if (d > dead) body += d - dead;
+    if (d < -dead) body += d + dead;
+    return WrapPi(body);
+}
+
+// Transform do corpo para o quadro.
+// - actor: ator+0x1E8 (linhas unitarias: frente, cima, direita; posicao).
+// - game: transform do jogo sem a cabeca (direita, cima, tras, posicao), a camera em 1a pessoa.
+// - rel: cabeca relativa ao recentrar (como em Compose). neck: pescoco no espaco da cabeca (m); com
+//   ele, inclinar so a cabeca nao leva o corpo. 0 = a propria camera.
+// - height: false = o corpo so anda no plano do chao.
+// - bodyYaw: giro do tronco em relacao ao yaw do jogo (rad), em torno do pescoco.
+// No mundo: w' = P + T + giro(w - P), P = pescoco em repouso, T = quanto o pescoco andou.
+inline void BodyFollow(const float actor[12], const float game[12], const headmath::Pose& rel,
+                       const float neck[3], bool height, float bodyYaw, Rigid* out) {
+    float qg[4], qb[4];
+    headmath::YawQuat(headmath::YawOfRight(game), qg);
+    headmath::YawQuat(bodyYaw, qb);
+    float rest[3], now[3], nowW[3], T[3], P[3];
+    headmath::Rotate(qg, neck, rest);
+    headmath::Rotate(rel.q, neck, now);
+    for (int i = 0; i < 3; ++i) now[i] += rel.p[i];
+    headmath::Rotate(qg, now, nowW);
+    Sub(nowW, rest, T);
+    if (!height) T[1] = 0;
+    for (int i = 0; i < 3; ++i) P[i] = game[9 + i] + rest[i];
+    for (int k = 0; k < 3; ++k) {
+        float d[3];
+        headmath::Rotate(qb, actor + 3 * k, d);
+        DirToModel(actor, d, out->c + 3 * k);
+    }
+    float v[3], w[3];
+    Sub(actor + 9, P, v);
+    headmath::Rotate(qb, v, v);
+    for (int i = 0; i < 3; ++i) w[i] = P[i] + T[i] + v[i];
+    PointToModel(actor, w, out->t);
+}
+
 }  // namespace armik

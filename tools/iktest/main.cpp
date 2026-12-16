@@ -251,6 +251,83 @@ int main() {
         Check("ator ida e volta", back, m, 3);
     }
 
+    // 9. corpo segue a cabeca: ator e camera do jogo com o mesmo yaw, camera 1,70 m acima do ator
+    {
+        const float yaw = 37 * kDeg;
+        float qg[4], right[3], up[3] = {0, 1, 0}, back[3];
+        headmath::YawQuat(yaw, qg);
+        const float ex[3] = {1, 0, 0}, ez[3] = {0, 0, 1};
+        headmath::Rotate(qg, ex, right);
+        headmath::Rotate(qg, ez, back);
+        const float pos[3] = {-8.8f, -2.0f, 59.0f};
+        float game[12], actor[12];
+        for (int i = 0; i < 3; ++i) {
+            game[i] = right[i], game[3 + i] = up[i], game[6 + i] = back[i];
+            game[9 + i] = pos[i] + (i == 1 ? 1.70f : 0);
+            actor[i] = -back[i], actor[3 + i] = up[i], actor[6 + i] = right[i], actor[9 + i] = pos[i];
+        }
+        const float zero[3] = {0, 0, 0}, neck[3] = {0, -0.10f, 0.08f};
+        Rigid r;
+        headmath::Pose rel;
+        BodyFollow(actor, game, rel, neck, true, 0, &r);
+        const Rigid id;
+        Check("seguir: parado = identidade", r.c, id.c, 9);
+        Check("seguir: parado sem deslocamento", r.t, id.t, 3);
+
+        // um passo de 1 m para a frente (-Z da cabeca) e 0,3 m para a direita
+        rel.p[0] = 0.3f, rel.p[2] = -1;
+        BodyFollow(actor, game, rel, zero, true, 0, &r);
+        const float step[3] = {1, 0, 0.3f};
+        Check("seguir: passo vai a frente e a direita do modelo", r.t, step, 3);
+        // agachar 0,5 m: com altura desce, sem altura fica
+        rel.p[0] = rel.p[2] = 0, rel.p[1] = -0.5f;
+        BodyFollow(actor, game, rel, zero, true, 0, &r);
+        const float down[3] = {0, -0.5f, 0};
+        Check("seguir: agachar desce", r.t, down, 3);
+        BodyFollow(actor, game, rel, zero, false, 0, &r);
+        Check("seguir: sem altura nao desce", r.t, zero, 3);
+
+        // so a cabeca inclina 45 graus para baixo em torno do pescoco: o corpo fica
+        const float xaxis[3] = {1, 0, 0};
+        float pitch[4], turned[3];
+        AxisQuat(xaxis, -45 * kDeg, pitch);
+        headmath::Rotate(pitch, neck, turned);
+        headmath::Pose bow;
+        for (int i = 0; i < 4; ++i) bow.q[i] = pitch[i];
+        for (int i = 0; i < 3; ++i) bow.p[i] = neck[i] - turned[i];
+        BodyFollow(actor, game, bow, neck, true, 0, &r);
+        Check("seguir: inclinar a cabeca nao leva o corpo", r.t, zero, 3, 1e-5f);
+        BodyFollow(actor, game, bow, zero, true, 0, &r);
+        CheckTrue("seguir: sem pescoco a camera leva o corpo", Len(r.t) > 0.05f);
+
+        // tronco girado 90 graus para a esquerda (yaw positivo): o ombro direito vai para a frente
+        BodyFollow(actor, game, headmath::Pose{}, zero, true, 90 * kDeg, &r);
+        const float shoulder[3] = {0, 1.449f, 0.184f}, wantShoulder[3] = {0.184f, 1.449f, 0};
+        float got[3];
+        RigidDir(r, shoulder, got);
+        for (int i = 0; i < 3; ++i) got[i] += r.t[i];
+        Check("seguir: giro leva o ombro direito para a frente", got, wantShoulder, 3, 1e-4f);
+        float bone[12], moved[12];
+        FromQuat(qg, shoulder, bone);
+        RigidBone(r, bone, moved);
+        CheckTrue("seguir: osso girado continua ortonormal", Orthonormal(moved));
+    }
+
+    // 10. zona morta do giro do tronco
+    {
+        float b = FollowYaw(0, 50 * kDeg, 30 * kDeg);
+        float want = 20 * kDeg;
+        Check("giro: passa da zona morta", &b, &want, 1);
+        b = FollowYaw(20 * kDeg, 40 * kDeg, 30 * kDeg);
+        Check("giro: dentro da zona morta fica", &b, &want, 1);
+        b = FollowYaw(20 * kDeg, -30 * kDeg, 30 * kDeg);
+        want = 0;
+        Check("giro: para o outro lado", &b, &want, 1, 1e-5f);
+        b = FollowYaw(170 * kDeg, -170 * kDeg, 0);
+        want = -170 * kDeg;
+        Check("giro: atravessa 180", &b, &want, 1);
+    }
+
     if (!g_failed) std::printf("iktest: tudo certo\n");
     return g_failed != 0;
 }

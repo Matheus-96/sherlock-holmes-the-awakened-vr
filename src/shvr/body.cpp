@@ -144,6 +144,105 @@ void CollapseBones(BYTE* actor) {
     }
 }
 
+// ---------------------------------------------------------------- corpo segue a cabeca ([Body] Follow)
+// A camera e as maos somam a pose do headset; o ator so anda pelo analogico. Andar ou girar no quarto
+// deixava o corpo para tras e esticava os bracos. Durante o RenderFrame, todos os ossos recebem o
+// transform armik::BodyFollow: o corpo vai com o pescoco e gira atras da cabeca. Roda antes do colapso
+// e da IK, que guardam as matrizes ja movidas; volta por ultimo no fim do RenderFrame. O ator, a
+// colisao e a logica do jogo nao mudam. docs/07-corpo-ik.md.
+const float kRadToDeg = 57.29578f;
+bool g_follow = true;                        // [Body] Follow
+bool g_followHeight = true;                  // [Body] FollowHeight
+float g_followDead = 30 * 0.01745329252f;    // [Body] FollowYawDeg; < 0 = o tronco nao gira
+float g_neck[3] = {0, -0.10f, 0.08f};        // [Body] NeckCm: pescoco no espaco da cabeca (m)
+
+float g_bodyYaw = 0;       // giro do tronco em relacao ao yaw do jogo
+LONG g_bodyYawFrame = -2;  // ultimo RenderFrame em que foi atualizado
+armik::Rigid g_fol;        // transform do quadro
+BYTE* g_folActor = nullptr;
+const BYTE* g_folArray = nullptr;
+int g_folCount = 0;
+int g_folSentinel = 0;              // osso que denuncia o jogo refazendo o esqueleto (pelvis)
+const BYTE* g_folSentinelArray = nullptr;
+float g_folSaved[kMaxBones][kMatrixFloats];
+float g_folWritten[3];              // posicao escrita no osso sentinela
+float g_folLastT[3], g_folLastYaw = 0, g_folLastHead = 0;
+volatile LONG g_folFrames, g_folRedone;
+
+// Linhas de ator+0x1E8, so se forem uma rotacao.
+bool ActorRows(const BYTE* actor, float a[12]) {
+    memcpy(a, actor + 0x1E8, sizeof(float) * 12);
+    for (int r = 0; r < 3; ++r)
+        if (std::fabs(armik::Len(a + 3 * r) - 1) > 0.01f) return false;
+    return true;
+}
+
+// Guarda e move todos os ossos com g_fol.
+bool FollowApply(BYTE* actor) {
+    BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+    const int count = *reinterpret_cast<const int*>(actor + 0x528);
+    if (!bones || count <= 0 || count > kMaxBones) return false;
+    if (bones != g_folSentinelArray) {
+        g_folSentinelArray = bones;
+        g_folSentinel = 0;
+        for (int i = 0; i < count; ++i)
+            if (!strncmp(reinterpret_cast<const char*>(bones + i * kBoneStride), "bip01 pelvis", 32)) g_folSentinel = i;
+    }
+    for (int i = 0; i < count; ++i) {
+        float* m = reinterpret_cast<float*>(bones + i * kBoneStride + 0x154);
+        memcpy(g_folSaved[i], m, sizeof(g_folSaved[i]));
+        armik::RigidBone(g_fol, m, m);
+    }
+    memcpy(g_folWritten, reinterpret_cast<float*>(bones + g_folSentinel * kBoneStride + 0x154) + 9,
+           sizeof(g_folWritten));
+    g_folActor = actor;
+    g_folArray = bones;
+    g_folCount = count;
+    return true;
+}
+
+// Comeco do RenderFrame: transform do quadro e ossos movidos.
+void FollowBegin(BYTE* actor) {
+    if (!g_follow) return;
+    headmath::Pose rel;
+    float game[12], a[12];
+    if (!head::HeadPose(&rel, game) || !ActorRows(actor, a)) return;
+    const float headYaw = headmath::YawOfQuat(rel.q);
+    if (g_followDead < 0) g_bodyYaw = 0;
+    else if (g_bodyYawFrame != g_frame - 1) g_bodyYaw = headYaw;  // volta ao corpo: comeca alinhado
+    else g_bodyYaw = armik::FollowYaw(g_bodyYaw, headYaw, g_followDead);
+    g_bodyYawFrame = g_frame;
+    armik::BodyFollow(a, game, rel, g_neck, g_followHeight, g_bodyYaw, &g_fol);
+    if (!FollowApply(actor)) return;
+    memcpy(g_folLastT, g_fol.t, sizeof(g_folLastT));
+    g_folLastYaw = g_bodyYaw;
+    g_folLastHead = headYaw;
+    InterlockedIncrement(&g_folFrames);
+}
+
+// Na visibilidade, antes do colapso e da IK: se o jogo refez o esqueleto desde o comeco do quadro, o
+// sentinela voltou ao lugar da animacao; guarda os ossos novos e move de novo.
+void FollowRedo(BYTE* actor) {
+    if (actor != g_folActor || *reinterpret_cast<BYTE* const*>(actor + 0x520) != g_folArray) return;
+    const float* p = reinterpret_cast<const float*>(g_folArray + g_folSentinel * kBoneStride + 0x154) + 9;
+    if (!memcmp(p, g_folWritten, sizeof(g_folWritten))) return;
+    if (FollowApply(actor)) InterlockedIncrement(&g_folRedone);
+}
+
+// Fim do RenderFrame, depois de IK e colapso: devolve as matrizes da animacao.
+void FollowEnd() {
+    BYTE* actor = g_folActor;
+    g_folActor = nullptr;
+    if (!actor) return;
+    __try {
+        BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+        if (bones != g_folArray) return;  // o vetor mudou dentro do quadro: nao escreve
+        for (int i = 0; i < g_folCount; ++i)
+            memcpy(bones + i * kBoneStride + 0x154, g_folSaved[i], sizeof(g_folSaved[i]));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 // ---------------------------------------------------------------- IK dos bracos ([Body] ArmIK)
 // As maos seguem os controles: braco, antebraco e mao resolvidos por armik::Solve no espaco do modelo,
 // e os dedos levados junto com a mao (armik::Rebase). Escreve a matriz final +0x154 no comeco do
@@ -233,6 +332,7 @@ bool ApplyArm(BYTE* actor, int s) {
     prm.pole[0] = -0.2f;  // cotovelo para baixo, um pouco para tras e para fora
     prm.pole[1] = -1.0f;
     prm.pole[2] = s ? 0.4f : -0.4f;
+    if (g_folActor == actor) armik::RigidDir(g_fol, prm.pole, prm.pole);  // o polo gira com o tronco
     prm.twistShare = g_ikTwist;
     prm.scale = g_ikScale;
     bool reached = false;
@@ -287,9 +387,7 @@ void ArmsBegin(BYTE* actor) {
     g_ikHave[0] = g_ikHave[1] = false;
     if (!ResolveArms(actor)) return;
     float a[12];
-    memcpy(a, actor + 0x1E8, sizeof(a));
-    for (int r = 0; r < 3; ++r)
-        if (std::fabs(armik::Len(a + 3 * r) - 1) > 0.01f) return;  // nao e uma rotacao: nao arrisca
+    if (!ActorRows(actor, a)) return;  // nao e uma rotacao: nao arrisca
     bool any = false;
     for (int s = 0; s < 2; ++s) {
         headmath::Pose grip;
@@ -470,6 +568,7 @@ DWORD __stdcall VisibilityDetour(BYTE* actor) {
         if (*reinterpret_cast<const DWORD*>(actor + 0x148) & 0x4) {  // vai ser desenhado
             ForceDraw(actor);
             g_seenFrame = g_frame;
+            FollowRedo(actor);
             CollapseBones(actor);
             if (g_armIK) ArmsRedo(actor);
         }
@@ -507,13 +606,28 @@ void LoadArmTuning() {
         Log("corpo: ArmScale fora de 0,5..2, usando 1");
         g_ikScale = 1;
     }
+    g_follow = GetPrivateProfileIntA("Body", "Follow", 1, g_iniPath) != 0;
+    g_followHeight = GetPrivateProfileIntA("Body", "FollowHeight", 1, g_iniPath) != 0;
+    GetPrivateProfileStringA("Body", "FollowYawDeg", "30", text, sizeof(text), g_iniPath);
+    const float deadDeg = static_cast<float>(atof(text));
+    g_followDead = deadDeg < 0 ? -1 : deadDeg * kDegToRad;
+    GetPrivateProfileStringA("Body", "NeckCm", "0,-10,8", text, sizeof(text), g_iniPath);
+    float nk[3] = {0, -10, 8};
+    if (sscanf_s(text, "%f , %f , %f", &nk[0], &nk[1], &nk[2]) != 3) {
+        nk[0] = 0, nk[1] = -10, nk[2] = 8;
+        Log("corpo: NeckCm ilegivel, usando 0,-10,8");
+    }
+    for (int i = 0; i < 3; ++i) g_neck[i] = nk[i] / 100;
     // o shvr.ini tambem muda pelo CountsPerDeg da calibracao do giro: so loga o que mudou aqui
-    static float last[7] = {1e9f};
-    const float now[7] = {pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm, g_ikScale};
+    static float last[13] = {1e9f};
+    const float now[13] = {pitchDeg, w[0],  w[1],  w[2],  g_ikTwist, g_ikTestCm, g_ikScale,
+                           g_follow ? 1.0f : 0.0f, g_followHeight ? 1.0f : 0.0f, deadDeg, nk[0], nk[1], nk[2]};
     if (!memcmp(last, now, sizeof(now))) return;
     memcpy(last, now, sizeof(now));
     Log("corpo: IK HandPitchDeg=%.0f WristOffsetCm=%.1f,%.1f,%.1f ForearmTwist=%.2f ArmIKTestCm=%.0f ArmScale=%.2f",
         pitchDeg, w[0], w[1], w[2], g_ikTwist, g_ikTestCm, g_ikScale);
+    Log("corpo: segue a cabeca Follow=%d FollowHeight=%d FollowYawDeg=%.0f NeckCm=%.1f,%.1f,%.1f", g_follow,
+        g_followHeight, deadDeg, nk[0], nk[1], nk[2]);
 }
 
 }  // namespace
@@ -546,7 +660,7 @@ void Load(HMODULE self) {
 }
 
 void BeginFrame() {
-    if (g_armIK) {  // ajuste da mao sem reabrir o jogo: rele quando o shvr.ini muda
+    if (g_show) {  // ajustes da IK e do seguir sem reabrir o jogo: rele quando o shvr.ini muda
         static ULONGLONG checked = 0;
         const ULONGLONG now = GetTickCount64();
         if (now - checked >= 1000) {
@@ -559,11 +673,12 @@ void BeginFrame() {
     }
     // O ator do quadro anterior, se a visibilidade mostrou o corpo nele. Colapsar e resolver a IK antes
     // da 1a passada nao depende da ordem visibilidade/skinning dentro de cada passada.
-    if (!g_show || (!g_armsOnly && !g_armIK) || !g_ready || g_seenFrame != g_frame - 1) return;
+    if (!g_show || (!g_armsOnly && !g_armIK && !g_follow) || !g_ready || g_seenFrame != g_frame - 1) return;
     BYTE* actor = const_cast<BYTE*>(g_actor);
     if (!actor || *kCamMode != kModeGame || !(*kCamFlags & kFirstPerson)) return;
     __try {
         if (!(*reinterpret_cast<const DWORD*>(actor + 0x148) & kMainCharacter)) return;
+        FollowBegin(actor);  // primeiro: colapso e IK guardam e usam os ossos ja movidos
         // ator trocado: o vetor de ossos nao e o resolvido
         if (g_armsOnly && *reinterpret_cast<BYTE* const*>(actor + 0x520) == g_bonesArray) CollapseBones(actor);
         if (g_armIK) ArmsBegin(actor);
@@ -571,21 +686,24 @@ void BeginFrame() {
     }
 }
 
+// Na ordem inversa da escrita: IK, colapso e, por ultimo, o seguir a cabeca.
 void EndFrame() {
     ++g_frame;
     ArmsEnd();
     BYTE* actor = g_collapsedActor;
-    if (!actor) return;
     g_collapsedActor = nullptr;
-    __try {
-        BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
-        if (bones != g_bonesArray) return;  // o vetor mudou dentro do quadro: nao escreve
-        for (int k = 0; k < g_collapseCount; ++k)
-            if (g_savedValid[k])
-                memcpy(bones + g_collapse[k] * kBoneStride + 0x154, g_saved[k], sizeof(g_saved[k]));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (actor) {
+        __try {
+            BYTE* bones = *reinterpret_cast<BYTE**>(actor + 0x520);
+            if (bones == g_bonesArray)  // se o vetor mudou dentro do quadro, nao escreve
+                for (int k = 0; k < g_collapseCount; ++k)
+                    if (g_savedValid[k])
+                        memcpy(bones + g_collapse[k] * kBoneStride + 0x154, g_saved[k], sizeof(g_saved[k]));
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        memset(g_savedValid, 0, sizeof(g_savedValid));
     }
-    memset(g_savedValid, 0, sizeof(g_savedValid));
+    FollowEnd();
 }
 
 void Install() {
@@ -610,6 +728,13 @@ void LogSecond() {
         Log("corpo: chamadas=%ld mostrado=%ld partes-escondidas=%ld flags-mudaram=%ld ossos-colapsados=%ld "
             "pedacos-forcados=%ld",
             calls, shown, hidden, changed, collapsed, forced);
+    const LONG folFrames = InterlockedExchange(&g_folFrames, 0), folRedone = InterlockedExchange(&g_folRedone, 0);
+    // deslocamento do corpo no espaco do modelo (frente, cima, direita), em cm; giro do tronco e da
+    // cabeca em relacao ao yaw do jogo
+    if (folFrames)
+        Log("seguir: quadros=%ld refeitos=%ld corpo (%.0f %.0f %.0f) cm, tronco %.0f graus, cabeca %.0f graus",
+            folFrames, folRedone, g_folLastT[0] * 100, g_folLastT[1] * 100, g_folLastT[2] * 100,
+            g_folLastYaw * kRadToDeg, g_folLastHead * kRadToDeg);
     const LONG frames = InterlockedExchange(&g_ikFrames, 0);
     const LONG hl = InterlockedExchange(&g_ikHands[0], 0), hr = InterlockedExchange(&g_ikHands[1], 0);
     const LONG ol = InterlockedExchange(&g_ikOutOfReach[0], 0), orr = InterlockedExchange(&g_ikOutOfReach[1], 0);
