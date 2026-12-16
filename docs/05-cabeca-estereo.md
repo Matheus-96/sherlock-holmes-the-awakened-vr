@@ -102,13 +102,14 @@ A vista segue a cabeça com a **mesma imagem nos dois olhos**. É o teste intern
 - CamSet lê o ponteiro de EDX uma única vez (`rep movsd` de 12 dwords em `0x4F35C5`–`0x4F35D2`). Trocar o ponteiro no detour basta.
 - Na fonte 4 (modo `Game`), `0x411420` regrava os 9 floats da base a partir do quaternion, sem ler o valor anterior, e `0x411220` regrava a posição. A cabeça somada no quadro anterior não volta para a entrada.
 - Nas fontes que mantêm o transform anterior (0 e 1), o update copia `+0xEC`, que pode ser o nosso. O mod reconhece a própria saída e devolve o original.
+- O teste de corte de câmera em `0x4F39DD` (limite 0,25 m, `0x696108`) compara a posição nova com `+0x110`, que é a da cabeça. No modo `Game` o foco segue caminho fixo (`0x4F3CF2`); [hipótese] sem efeito.
 - `0x4F3270` e `0x4F3D70` recebem `+0xEC` depois do CamSet: o que vier delas (culling [hipótese]) já usa a câmera da cabeça.
 
 ### Como funciona
 
-- `head.cpp`: no primeiro CamSet por quadro (`ret=0x4F3A1F`) decide se a vista segue a cabeça: modo `Game`, blender desligado, fonte 4, pose válida, e isso estável por 150 ms. Sair é imediato. Quadro sem CamSet ou sem RenderWorld vai para o painel.
+- `head.cpp`: no primeiro CamSet por quadro (`ret=0x4F3A1F`) decide se a vista segue a cabeça: modo `Game`, blender desligado, fonte 4, pose válida, e isso estável por 150 ms. Sair é imediato. Quadro sem CamSet ou sem RenderWorld vai para o painel; o tipo da camada segue o que foi desenhado.
 - `headmath.h`: transform = yaw do jogo (do vetor "direita") + pose da cabeça relativa ao recentrar. Pitch e roll do jogo são descartados. Testado por `build\tools\headtest\headtest.exe`.
-- `xr.cpp`: a thread XR publica a cabeça (prevista um período à frente); a pose usada no desenho viaja com a textura e é a enviada no `xrEndFrame`, numa camada de projeção com o FOV lido de `+0x19C`. As duas vistas usam a mesma imagem ([hipótese] o VDXR aceita; se recusar, o mod volta ao painel e registra).
+- `xr.cpp`: a thread XR publica a cabeça (prevista um período à frente); a pose usada no desenho viaja com a textura e é a enviada no `xrEndFrame`, numa camada de projeção com o FOV lido de `+0x19C`. As duas vistas usam a mesma imagem ([hipótese] o VDXR aceita; se recusar, o mod volta ao painel, a câmera deixa de seguir a cabeça e o log registra).
 - `F10` recentra cabeça e painel. Ao voltar da cabeça para o painel, ele é reposicionado à frente; a referência não muda.
 - Limite de 72 fps depois do `Present`, com `PresentationInterval=IMMEDIATE`.
 
@@ -122,13 +123,14 @@ Ini: `[Head] View` (1), `[Head] TestYawDeg` (0; diferente de 0 gira a vista sem 
 
 Com `[Head] TestYawDeg=30`: carregar um save, ficar parado sem mexer o mouse, andar, abrir o inventário, falar com alguém.
 
-- A vista aparece girada 30° para a esquerda, e `W` anda na direção do corpo (30° à direita do centro).
+- A vista aparece girada 30° para a esquerda. Anotar para onde `W` anda: na direção do corpo (30° à direita do centro) [hipótese] ou na da vista.
+- O monitor pode mostrar tearing: o vsync está desligado.
 - No log, `yawjogo` das linhas `cabeca:` fica parado com o mouse parado.
 - `vista: cabeca` em gameplay e `vista: painel (...)` nas telas.
 
 ### Roteiro no headset
 
-`TestYawDeg=0`. A imagem em gameplay é uma janela de cerca de 73° × 45° presa à cabeça, com preto em volta: é o FOV do jogo, e alargar vem com o estéreo.
+`TestYawDeg=0` (o teste falso só vale sem headset). A imagem em gameplay é uma janela de cerca de 73° × 45° presa à cabeça, com preto em volta: é o FOV do jogo, e alargar vem com o estéreo.
 
 1. Carregar um save, olhar para a frente e apertar `F10`.
 2. Olhar em volta, para cima, para baixo e inclinar a cabeça. O mundo fica parado? Algum objeto ou personagem acompanha a cabeça?
@@ -136,5 +138,7 @@ Com `[Head] TestYawDeg=30`: carregar um save, ficar parado sem mexer o mouse, an
 4. Inventário, pausa e um documento: vão para o painel, à frente? Voltando, a vista continua alinhada?
 5. Uma conversa: vai para o painel?
 6. Sair pelo menu.
+
+Também relatar engasgos (primeira vez com o vsync desligado no 9On12) e se o fundo das telas 2D mostra o último quadro girado ou inclinado.
 
 Limites conhecidos: andar segue o mouse, não a cabeça (yaw do corpo pendente); a mesma imagem nos dois olhos não dá profundidade; a tela de inspeção de objeto e o reflexo não foram testados.

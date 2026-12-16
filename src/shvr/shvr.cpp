@@ -400,7 +400,7 @@ EVENT_HANDLER(RenderContexts)
 EVENT_HANDLER(RenderShadow)
 void __cdecl OnRenderWorld(const Regs* r) {
     probe::Event("RenderWorld", r->eax, r->ret);
-    head::RenderWorld(reinterpret_cast<const BYTE*>(r->esi));
+    head::RenderWorld();
 }
 EVENT_HANDLER(RenderFlush)
 EVENT_HANDLER(EndAndPresent)

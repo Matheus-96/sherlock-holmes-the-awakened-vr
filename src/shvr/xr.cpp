@@ -55,6 +55,7 @@ FrameTag g_chainTag;  // o que a imagem solta no swapchain contem (g_lock)
 CRITICAL_SECTION g_poseLock;
 Head g_head;
 ULONGLONG g_headAt = 0;  // 0 = sem pose valida
+std::atomic<bool> g_headBroken{false};  // o runtime recusou a projecao: a camera tambem para de seguir
 std::atomic<bool> g_headWanted{false};  // o jogo ja pediu a cabeca: hora de fixar a referencia
 
 // tempos por etapa, em ms
@@ -446,7 +447,7 @@ DWORD WINAPI XrThread(void*) {
     double sumMs = 0;
     long frames = 0, shown = 0, headShown = 0;
     float refYaw = 0, refPos[3] = {};
-    bool haveRef = false, wasHead = false, headBroken = false;
+    bool haveRef = false, wasHead = false;
     while (!exited) {
         PollEvents(&exited);
         if (g_quit) {
@@ -493,7 +494,7 @@ DWORD WINAPI XrThread(void*) {
         EnterCriticalSection(&g_lock);
         XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrCompositionLayerProjectionView views[2];
-        const bool head = g_chainTag.head && !headBroken;
+        const bool head = g_chainTag.head && !g_headBroken;
         // ao voltar ao painel, ele vai para a frente de onde a cabeca estiver olhando
         if (wasHead && !head) placed = false;
         wasHead = head;
@@ -545,8 +546,8 @@ DWORD WINAPI XrThread(void*) {
         const bool sent = Ok(xrEndFrame(g_sess, &end), "xrEndFrame");
         LeaveCriticalSection(&g_lock);
         if (!sent) {
-            if (!head || headBroken) break;
-            headBroken = true;  // o runtime recusou a projecao: segue so com o painel
+            if (!head || g_headBroken) break;
+            g_headBroken = true;  // segue so com o painel
             Log("xr: camada de projecao recusada; vista pela cabeca so no painel");
             continue;
         }
@@ -823,7 +824,7 @@ bool GetHead(Head* out) {
     *out = g_head;
     const ULONGLONG at = g_headAt;
     LeaveCriticalSection(&g_poseLock);
-    return at && GetTickCount64() - at < 500;  // thread XR parada = sem cabeca
+    return !g_headBroken && at && GetTickCount64() - at < 500;  // thread XR parada = sem cabeca
 }
 
 void OnPresent(IDirect3DDevice9* dev, const FrameTag& tag) {

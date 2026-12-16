@@ -8,7 +8,7 @@ namespace head {
 void Load(HMODULE self);  // [Head] do shvr.ini
 // Devolve o transform que o CamSet deve ler: o do jogo ou o composto com a cabeca.
 const float* CamSet(const BYTE* cam, const float* xf, DWORD ret);
-void RenderWorld(const BYTE* cam);  // o mundo vai ser desenhado com esta camera
+void RenderWorld();                 // o mundo vai ser desenhado neste quadro
 xr::FrameTag EndFrame();            // no Present: o que a imagem deste quadro e
 void LogSecond();
 }  // namespace head

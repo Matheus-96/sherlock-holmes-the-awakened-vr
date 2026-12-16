@@ -18,7 +18,8 @@ float g_testYaw = 0;  // radianos; diferente de 0 = cabeca falsa, sem headset
 
 // quadro em montagem
 const BYTE* g_cam = nullptr;  // camera do primeiro CamSet por quadro
-bool g_apply = false;
+bool g_apply = false, g_world = false;
+bool g_broken = false;  // projecao ilegivel: a camera deixa de seguir a cabeca
 xr::FrameTag g_tag;
 headmath::Pose g_rel;
 ULONGLONG g_eligibleSince = 0;
@@ -50,7 +51,7 @@ const char* Blocked(const BYTE* cam) {
 
 void Decide(const BYTE* cam) {
     g_apply = false;
-    const char* why = g_enabled ? Blocked(cam) : "desligada no ini";
+    const char* why = !g_enabled ? "desligada no ini" : g_broken ? "projecao estranha" : Blocked(cam);
     if (!why) {
         if (g_testYaw != 0) {
             g_rel = headmath::Pose{};
@@ -126,31 +127,33 @@ const float* CamSet(const BYTE* cam, const float* xf, DWORD ret) {
     }
 }
 
-void RenderWorld(const BYTE* cam) {
-    if (!g_apply || cam != g_cam) return;
-    __try {
-        // o FOV enviado ao headset e o da projecao que o jogo montou neste CamSet
-        const float* proj = reinterpret_cast<const float*>(cam + 0x19C);
-        const float x = proj[0], y = proj[5];
-        if (x > 0.1f && x < 10 && y > 0.1f && y < 10) {
-            g_tag.tanH = 1 / x;
-            g_tag.tanV = 1 / y;
-            g_tag.head = true;
-        } else {
-            g_reason = "projecao estranha";
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_reason = "memoria";
-    }
-}
+void RenderWorld() { g_world = true; }
 
+// O tipo da camada segue o que foi desenhado: se a camera recebeu a cabeca e o mundo foi desenhado,
+// a imagem e da cabeca.
 xr::FrameTag EndFrame() {
-    const xr::FrameTag tag = g_tag;
+    xr::FrameTag tag = g_tag;
     if (!g_cam) {  // tela 2D, carregamento, menu
         g_eligibleSince = 0;
         g_reason = "sem CamSet";
-    } else if (g_apply && !tag.head && !g_reason) {
+    } else if (g_apply && !g_world) {
         g_reason = "sem mundo no quadro";
+    } else if (g_apply) {
+        __try {
+            // o FOV enviado ao headset e o da projecao que o jogo montou neste CamSet
+            const float* proj = reinterpret_cast<const float*>(g_cam + 0x19C);
+            const float x = proj[0], y = proj[5];
+            if (x > 0.1f && x < 10 && y > 0.1f && y < 10) {
+                tag.tanH = 1 / x;
+                tag.tanV = 1 / y;
+                tag.head = true;
+            } else {
+                g_broken = true;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            g_broken = true;
+        }
+        if (g_broken) g_reason = "projecao estranha";
     }
     static bool last = false;
     static ULONGLONG window = 0;
@@ -171,7 +174,7 @@ xr::FrameTag EndFrame() {
     }
     if (tag.head) ++g_applied;
     g_cam = nullptr;
-    g_apply = false;
+    g_apply = g_world = false;
     g_tag = xr::FrameTag{};
     return tag;
 }
