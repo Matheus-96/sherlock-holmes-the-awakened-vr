@@ -656,6 +656,18 @@ Relato do usuário: andando no quarto (room scale), o corpo não acompanha a câ
 - **O que esperar no teste [hipótese]:** dar um passo com as mãos perto do corpo mantém a mão direita a 0,2–0,4 m do ombro no `ik:`, sem `fora-do-alcance`. Antes, um passo levava a distância além de 0,57 m.
 - Fora desta correção: andar no quarto não move o Sherlock no jogo (colisão, gatilhos, alcance de interação). A câmera atravessa paredes como antes.
 
+### Teste no headset (2026-12-16, 09:39, observado)
+
+Build `c4f3660` com os padrões (`Follow=1`, `FollowHeight=1`, `FollowYawDeg=30`, `NeckCm=0,-10,8`). **Aprovado pelo usuário: "funcionou bem".**
+
+No `shvr.log`, 41 linhas `seguir:` de 09:39:56 a 09:40:36:
+
+- **`refeitos=0` em todas:** o jogo não refez o esqueleto no meio do quadro nesta sessão, e o sentinela único não foi posto à prova;
+- o corpo andou até 67 cm à frente, 49 cm para a direita e 20 cm para baixo;
+- o tronco foi até 70° com a cabeça a 85°, e voltou ao centro seguindo a zona morta: tronco 42° com a cabeça a 14–16°, depois 22° com a cabeça a 3–12°;
+- `ik:` com a mão direita de 0,19 a 0,46 m do ombro durante os passos e giros, e `fora-do-alcance=0`;
+- `fora-do-alcance` só em 3 segundos seguidos (09:40:20–22, até 0,56 m). Desde 09:40:16 o alvo da mão direita ficou parado em (0,64; 1,38; 0,33), e a partir de 09:40:24 nada mais mudou nem no corpo nem na cabeça. [hipótese] Os controles e o headset foram largados no fim do teste.
+
 ## Pernas em `fps`: opções (Tarefa 3, 2026-12-16)
 
 No modo `fps` o corpo aparece parado: o controlador `fps` não toca a animação de andar (observado na tela na segunda sessão Frida). O que o jogo oferece (estática):
