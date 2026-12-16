@@ -86,7 +86,9 @@ Log: `build/logs/shvr-5.1-sonda.log` (local). 11 marcas; saída com código 0. [
 **Telas 2D**
 
 - Inventário, mapa, documentos, pausa e menu inicial aparecem como modo `Stillframe` (6) sem CamSet do update. [hipótese] Qual bloco é qual tela não foi separado.
-- Sinal de tela 2D: modo 6 ou quadro sem CamSet. Para o painel isso não basta: diálogo e cutscene usam a mesma fonte do gameplay, então a vista só segue a cabeça no modo `Game`, com o blender desligado e CamSet no quadro. Examinar objeto **não** foi identificado em nenhuma sessão. Nenhuma linha `tipo:` foi suprimida: não houve pisca-pisca; há no máximo 1 quadro de atraso entre o modo e o CamSet.
+- Sinal de tela 2D: modo 6 ou quadro sem CamSet. Para o painel isso não basta: diálogo e cutscene usam a mesma fonte do gameplay, então a vista só segue a cabeça no modo `Game`, com o blender desligado e CamSet no quadro. [relato] No passo "examinar um objeto" o usuário só coletou uma caixa de fósforos, que foi para o inventário; não abriu tela própria. A tela de inspeção de objeto continua sem teste. Nenhuma linha `tipo:` foi suprimida: não houve pisca-pisca; há no máximo 1 quadro de atraso entre o modo e o CamSet.
 - Conversa e cutscene: modo `Dialog` (2), com o blender ligado por ~7 s; CamSet continua.
 - 3ª pessoa: modo `3d` (10).
+
+**Cópia no começo do quadro** — observado no traço: depois do `Present` e antes do CamSet, o jogo faz `StretchRect` do backbuffer (1280x1024) para uma superfície própria, que não vira alvo de render no resto do quadro. [hipótese] É a imagem congelada do `Stillframe` ou uma textura lida no quadro seguinte; na segunda hipótese, o estéreo pode vazar a imagem de um olho no outro. Conferir registrando `SetTexture`.
 
