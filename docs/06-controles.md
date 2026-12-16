@@ -163,14 +163,15 @@ Decisão do usuário: a proximidade da mão escolhe o objeto; **só o grip acion
 - **ABI de `FUN_004F4440`**: a câmera vem em ECX (`mov edi, ecx`). Na pilha ficam `(objeto, índiceDaZona)`, e a função sai com `ret 8`, o equivalente a um `__fastcall` com EDX sem uso. Prólogo: `6A FF 68 98 59 65 00 64 A1 00 00 00 00 50 64 89`. Nenhum outro registrador entra (EAX é sobrescrito na primeira instrução).
 - `FUN_004F4440` roda **uma vez por zona candidata**, não uma vez por quadro. Antes do raycast há um teste de visibilidade, `câmera+0x3D4` (vtable `+8`), com uma esfera de 0,05 em `zona+0x188`, feito só quando `byte[0x65F114 + modo] == 0`. A zona usada é `[objeto+0x6D0] + zona*0x1AC`. Entre candidatas, o jogo troca o handle só se a nova está mais perto do centro da tela do que a gravada em `+0x39C` (ou em `+0x3A0`, se `+0x39C` está vazio).
 - `FUN_00469B90` escolhe o ramo 2D (cursor, `FUN_004688C0`) quando `byte[0x65D2DC + modo] != 0`. No modo 1 (Game), `0x65D2DC[1]` e `0x65F114[1]` valem 0: 3D, centro da tela e teste de visibilidade ligados.
-- **`FUN_00468E90` roda antes de `FUN_004F4440` e filtra a zona pela tela.** Ela recusa a zona se:
-  - faltam as flags do objeto (`+0x148 & 8`, `& 2`, `+0x14C & 0x10`);
-  - o ponto de ação `zona+0x188` está atrás da câmera (produto escalar com `câmera+0x104`);
-  - a distância ao longo da vista sai de `zona+0x1A0`/`+0x1A4` (mínimo/máximo, quando não são 0);
-  - um raycast da câmera até `+0x188` (`FUN_00623800`, flags `0x93`) bate em algo a mais de 0,5 antes;
-  - os 8 cantos da caixa (`zona+0x84`, passo `0xC`) projetados ficam fora de 1024x768, ou o polígono recortado tem menos de 3 pontos.
-
-  Consequência: **a oclusão continua sendo do jogo, e a mão só escolhe zonas visíveis na vista da câmera** (com a cabeça aplicada, a vista centrada na cabeça). Alcançar algo fora do campo de visão não funciona sem outro hook. Observado na leitura; o efeito no headset ainda não foi testado.
+- **`FUN_00468E90` roda antes de `FUN_004F4440` e filtra a zona** (pseudocódigo lido inteiro). Ela recusa a zona se:
+  - faltam as flags do objeto: `[obj+0x148]` com os bits 8 e 2, e `[obj+0x14C]` com o bit 0x10;
+  - o ponto de ação `zona+0x188` dá produto escalar positivo com `câmera+0x104`. [hipótese] `+0x104` é o eixo "trás" da câmera; então o teste quer dizer "atrás da câmera", e o oposto desse produto é a profundidade;
+  - a profundidade passa de `zona+0x1A4` (máximo) ou fica abaixo de `zona+0x1A0` (mínimo), quando esses campos são maiores que 0;
+  - um raycast da câmera (`câmera+0x110`) até `+0x188` (`FUN_00623800`, flags `0x93`) bate em algo a mais de 0,5 antes do ponto;
+  - os 8 cantos da caixa da zona (`zona+0x84`, passo `0xC`) à frente da câmera, projetados por `FUN_004F42D0`, ficam **todos** fora de 1024x768;
+  - um quadrado de lado `zona+0x1A8`, centrado na caixa projetada e recortado por `FUN_00468B20` (não lida), fica com menos de 3 pontos.
+- A zona aqui vem de `[edi+4] + zona*0x1AC` com o ponto em `+0x188`, o mesmo deslocamento que `FUN_004F4650` lê em `[obj+0x6D0]`.
+  Consequência: a oclusão continua sendo do jogo, e **a mão só escolhe zonas ao menos em parte na tela da câmera** (com a cabeça aplicada, a vista da cabeça). Alcançar algo fora da vista não funciona sem outro hook. A regra foi lida no código; o efeito no headset ainda não foi testado.
 - O leitor de entrada (`FUN_004136A0`) só processa a leitura quando o `GetDeviceData` devolve exatamente `DI_OK`. **Com `DI_BUFFEROVERFLOW` a leitura inteira é ignorada.** Eixos do mouse com `|v| > 1000` viram 0.
 - Tabelas de nomes de tecla no `game.exe`, com entradas de 0x28 bytes (DIK/DIMOFS em `+4`, ponteiro do nome em `+0xC`):
   - mouse em `0x6BC740` (8 entradas: eixos X/Y/roda; `MBTN0..4` = DIMOFS `0x0C..0x10`);
