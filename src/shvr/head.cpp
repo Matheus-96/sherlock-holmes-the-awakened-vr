@@ -354,6 +354,17 @@ void AfterFov() {
     g_aspect = nullptr;
 }
 
+bool DrawingEye(float tan[4], float off[3]) {
+    if (g_eye < 0) return false;
+    const xr::Eye& e = g_head.eye[g_eye];
+    for (int i = 0; i < 4; ++i) tan[i] = e.tan[i];
+    const headmath::Pose& h = g_head.local;
+    const float inv[4] = {-h.q[0], -h.q[1], -h.q[2], h.q[3]};
+    const float d[3] = {e.local.p[0] - h.p[0], e.local.p[1] - h.p[1], e.local.p[2] - h.p[2]};
+    headmath::Rotate(inv, d, off);
+    return true;
+}
+
 void AfterProjection(BYTE* cam) {
     if (g_eye < 0 || cam != g_cam) return;
     const float* t = g_head.eye[g_eye].tan;
