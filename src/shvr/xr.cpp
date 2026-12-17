@@ -5,6 +5,7 @@
 // a thread do jogo so copia para uma textura D3D12 nossa e a thread XR leva dela para o swapchain.
 #include "xr.h"
 #include "log.h"
+#include "subsart.h"
 
 #include <d3d9on12.h>
 #include <d3d12.h>
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -226,6 +228,183 @@ void RecordCopy(ID3D12GraphicsCommandList* cl, ID3D12Resource* dst, ID3D12Resour
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     b.Transition.StateAfter = state;
     cl->ResourceBarrier(1, &b);
+}
+
+// ---------------------------------------------------------------- legenda (#40)
+// Quad no espaco LOCAL, como a fase 11 do coc-vr: ~1,2 m a frente, ~20 graus abaixo do horizonte. Segue a
+// posicao da cabeca na hora; no giro, so depois de FollowDeg, deslizando ate a frente. A imagem e
+// refeita (GDI) quando o texto muda. So a thread XR mexe no swapchain e no upload.
+CRITICAL_SECTION g_subLock;
+std::wstring g_subText;  // g_subLock
+unsigned g_subSerial = 0;  // g_subLock
+bool g_subOn = true;
+float g_subDist = 1.2f, g_subPitch = 20, g_subW = 0.9f, g_subFollow = 30;
+std::atomic<bool> g_subFailed{false};
+XrSwapchain g_subChain = XR_NULL_HANDLE;
+std::vector<XrSwapchainImageD3D12KHR> g_subImages;
+ComPtr<ID3D12Resource> g_subUp;
+
+char g_ini[MAX_PATH] = "";
+
+void ReadSubtitleIni() {
+    g_subOn = GetPrivateProfileIntA("Subtitles", "Enable", 1, g_ini) != 0;
+    g_subDist = GetPrivateProfileIntA("Subtitles", "DistanceCm", 120, g_ini) / 100.0f;
+    g_subPitch = static_cast<float>(static_cast<int>(GetPrivateProfileIntA("Subtitles", "PitchDeg", 20, g_ini)));
+    g_subW = GetPrivateProfileIntA("Subtitles", "WidthCm", 90, g_ini) / 100.0f;
+    g_subFollow = static_cast<float>(GetPrivateProfileIntA("Subtitles", "FollowDeg", 30, g_ini));
+    Log("xr: legenda Enable=%d %.2f m, %.0f graus abaixo, %.2f m de largura, segue o giro depois de %.0f graus",
+        g_subOn, g_subDist, g_subPitch, g_subW, g_subFollow);
+}
+
+// [Subtitles] relido com o jogo aberto quando o shvr.ini muda (no maximo uma vez por segundo)
+void WatchSubtitleIni() {
+    static ULONGLONG checked = 0;
+    static FILETIME seen{};
+    const ULONGLONG now = GetTickCount64();
+    if (now - checked < 1000) return;
+    checked = now;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExA(g_ini, GetFileExInfoStandard, &a)) return;
+    if (CompareFileTime(&a.ftLastWriteTime, &seen) == 0) return;
+    const bool first = seen.dwLowDateTime == 0 && seen.dwHighDateTime == 0;
+    seen = a.ftLastWriteTime;
+    if (!first) ReadSubtitleIni();
+}
+
+bool UploadSubtitle(const std::vector<unsigned char>& rgba) {
+    const UINT pitch = subsart::kW * 4;  // multiplo de 256
+    if (!g_subChain) {
+        XrSwapchainCreateInfo c{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        c.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+        c.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        c.sampleCount = 1;
+        c.width = subsart::kW;
+        c.height = subsart::kH;
+        c.faceCount = c.arraySize = c.mipCount = 1;
+        if (!Ok(xrCreateSwapchain(g_sess, &c, &g_subChain), "xrCreateSwapchain (legenda)")) return false;
+        uint32_t n = 0;
+        xrEnumerateSwapchainImages(g_subChain, 0, &n, nullptr);
+        g_subImages.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+        xrEnumerateSwapchainImages(g_subChain, n, &n,
+                                   reinterpret_cast<XrSwapchainImageBaseHeader*>(g_subImages.data()));
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
+        D3D12_RESOURCE_DESC bd{};
+        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        bd.Width = static_cast<UINT64>(pitch) * subsart::kH;
+        bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
+        bd.SampleDesc.Count = 1;
+        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(g_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                  nullptr, IID_PPV_ARGS(&g_subUp))))
+            return false;
+    }
+    uint32_t idx = 0;
+    XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wi.timeout = 100 * 1000000LL;
+    if (XR_FAILED(xrAcquireSwapchainImage(g_subChain, &ai, &idx))) return false;
+    if (xrWaitSwapchainImage(g_subChain, &wi) != XR_SUCCESS) return false;
+    unsigned char* px = nullptr;
+    const bool mapped = SUCCEEDED(g_subUp->Map(0, nullptr, reinterpret_cast<void**>(&px)));
+    if (mapped) {
+        memcpy(px, rgba.data(), rgba.size());
+        g_subUp->Unmap(0, nullptr);
+    }
+    bool ok = mapped && Begin(g_xrCopy);
+    if (ok) {
+        ID3D12GraphicsCommandList* cl = g_xrCopy.cl.Get();
+        ID3D12Resource* dst = g_subImages[idx].texture;
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = dst;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+        cl->ResourceBarrier(1, &b);
+        D3D12_TEXTURE_COPY_LOCATION d{}, src{};
+        d.pResource = dst;
+        d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.pResource = g_subUp.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, static_cast<UINT>(subsart::kW),
+                                         static_cast<UINT>(subsart::kH), 1, pitch};
+        cl->CopyTextureRegion(&d, 0, 0, 0, &src, nullptr);
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        cl->ResourceBarrier(1, &b);
+        // o buffer de upload e unico: a copia termina antes de ele ser reescrito
+        ok = Submit(g_xrCopy) && WaitFor(g_xrCopy, g_xrCopy.value);
+    }
+    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    xrReleaseSwapchainImage(g_subChain, &ri);
+    return ok;
+}
+
+// false = nada a mostrar neste quadro. "head" e a pose da cabeca no espaco LOCAL.
+bool SubtitleLayer(const headmath::Pose& head, XrTime t, XrCompositionLayerQuad& q) {
+    static unsigned done = ~0u;
+    static float yaw = 0;
+    static bool shown = false, following = false;
+    static XrTime last = 0;
+    const float dt = last ? static_cast<float>(std::fmin(0.1, (t - last) * 1e-9)) : 0.0f;
+    last = t;
+    WatchSubtitleIni();
+    std::wstring text;
+    unsigned serial;
+    EnterCriticalSection(&g_subLock);
+    text = g_subText;
+    serial = g_subSerial;
+    LeaveCriticalSection(&g_subLock);
+    if (!g_subOn || g_subFailed || text.empty()) {
+        shown = false;
+        return false;
+    }
+    float f[3];
+    const float back[3] = {0, 0, 1};
+    headmath::Rotate(head.q, back, f);  // tras da cabeca; a frente e -f
+    const bool level = f[0] * f[0] + f[2] * f[2] > 0.05f;  // olhando quase na vertical: o yaw nao vale
+    const float headYaw = level ? std::atan2(f[0], f[2]) : yaw;
+    if (!shown) {
+        yaw = headYaw;
+        following = false;
+    }
+    float diff = headYaw - yaw;
+    while (diff > 3.14159265f) diff -= 6.2831853f;
+    while (diff < -3.14159265f) diff += 6.2831853f;
+    if (std::fabs(diff) > g_subFollow / 57.29578f) following = true;
+    if (following) {
+        yaw += diff * (1.0f - std::exp(-4.0f * dt));
+        if (std::fabs(diff) < 0.05f) following = false;
+    }
+    if (serial != done) {
+        std::vector<unsigned char> img;
+        if (!subsart::Render(text.c_str(), img) || !UploadSubtitle(img)) {
+            g_subFailed = true;
+            Log("xr: legenda desligada (falha ao criar a imagem)");
+            return false;
+        }
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            Log("xr: legenda pronta");
+        }
+        done = serial;
+    }
+    shown = true;
+    const float p = g_subPitch / 57.29578f, hd = g_subDist * std::cos(p);
+    q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+    q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    q.space = g_local;
+    q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    q.subImage.swapchain = g_subChain;
+    q.subImage.imageRect = {{0, 0}, {subsart::kW, subsart::kH}};
+    // yaw (Y) e inclinacao (X), de frente para a cabeca
+    const float cy = std::cos(yaw / 2), sy = std::sin(yaw / 2), cp = std::cos(-p / 2), sp = std::sin(-p / 2);
+    q.pose.orientation = {cy * sp, sy * cp, -sy * sp, cy * cp};
+    q.pose.position = {head.p[0] - std::sin(yaw) * hd, head.p[1] - g_subDist * std::sin(p),
+                       head.p[2] - std::cos(yaw) * hd};
+    q.size = {g_subW, g_subW * subsart::kH / subsart::kW};
+    return true;
 }
 
 // ---------------------------------------------------------------- swapchain (sob g_lock)
@@ -710,7 +889,8 @@ DWORD WINAPI XrThread(void*) {
 
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         XrCompositionLayerCylinderKHR cyl{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
-        const XrCompositionLayerBaseHeader* layers[1] = {};
+        XrCompositionLayerQuad sub{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const XrCompositionLayerBaseHeader* layers[2] = {};
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = fs.predictedDisplayTime;
         end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -742,6 +922,11 @@ DWORD WINAPI XrThread(void*) {
             proj.views = views;
             layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj);
             end.layerCount = 1;
+            EnterCriticalSection(&g_poseLock);
+            const headmath::Pose headLocal = g_head.local;
+            LeaveCriticalSection(&g_poseLock);
+            if (SubtitleLayer(headLocal, fs.predictedDisplayTime, sub))
+                layers[end.layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&sub);
             ++shown;
             ++headShown;
         } else if (fs.shouldRender && g_imageReady) {
@@ -1052,6 +1237,7 @@ void Load(HMODULE self) {
     InitializeCriticalSection(&g_lock);
     InitializeCriticalSection(&g_pubLock);
     InitializeCriticalSection(&g_poseLock);
+    InitializeCriticalSection(&g_subLock);
     char path[MAX_PATH];
     DWORD n = GetModuleFileNameA(self, path, MAX_PATH);
     if (!n || n >= MAX_PATH) return;
@@ -1070,6 +1256,8 @@ void Load(HMODULE self) {
     g_refresh = GetPrivateProfileIntA("XR", "RefreshRate", 72, path);
     g_roundtrip = GetPrivateProfileIntA("XR", "Roundtrip", 1, path);
     g_dumpEyes = GetPrivateProfileIntA("XR", "DumpEyes", 0, path);
+    strcpy_s(g_ini, path);
+    ReadSubtitleIni();
     strcpy_s(g_dir, path);
     if (char* slash = strrchr(g_dir, '\\')) slash[1] = 0;
     Log("xr: Mode=%d TestColor=%d tela %.2f m a %.2f m Curved=%d Decouple=%d RefreshRate=%d Roundtrip=%d",
@@ -1096,6 +1284,18 @@ IDirect3D9* Create9(UINT sdk) {
     Log("xr: Direct3DCreate9On12(%u) -> %p", sdk, d3d);
     return d3d;
 }
+
+void SetSubtitle(const wchar_t* text) {
+    EnterCriticalSection(&g_subLock);
+    const std::wstring t = text ? text : L"";
+    if (t != g_subText) {
+        g_subText = t;
+        ++g_subSerial;
+    }
+    LeaveCriticalSection(&g_subLock);
+}
+
+bool SubtitleOk() { return g_subOn && !g_subFailed && g_sessRunning; }
 
 bool GetHead(Head* out) {
     g_headWanted = true;

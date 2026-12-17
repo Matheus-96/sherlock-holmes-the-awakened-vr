@@ -449,7 +449,10 @@ GAME_DETOUR(EndAndPresent, OnEndAndPresent)
 using SetTextFn = char(__fastcall*)(void* elem, void* edx, void* var, int size, const char* font);
 SetTextFn SetTextOrig = nullptr;
 char __fastcall SetTextHook(void* elem, void* edx, void* var, int size, const char* font) {
-    if (elem && var) probe::SetText(static_cast<const BYTE*>(elem), static_cast<const BYTE*>(var));
+    if (elem && var) {
+        probe::SetText(static_cast<const BYTE*>(elem), static_cast<const BYTE*>(var));
+        hud::OnSetText(static_cast<const BYTE*>(elem), static_cast<const BYTE*>(var));
+    }
     return SetTextOrig(elem, edx, var, size, font);
 }
 
@@ -462,7 +465,7 @@ char __stdcall GuiFlushHook(void* ctx, int group) {
     probe::FlushPart("gui", group & 0xFF);
     probe::GuiElements(static_cast<const BYTE*>(ctx), group & 0xFF);
     const bool overlay = (group & 0xFF) == 0;
-    if (overlay) hud::BeginOverlay();
+    if (overlay) hud::BeginOverlay(static_cast<const BYTE*>(ctx));
     const char r = GuiFlushOrig(ctx, group);
     if (overlay) hud::EndOverlay();
     probe::FlushPart("gui fim", group & 0xFF);

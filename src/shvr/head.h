@@ -41,4 +41,10 @@ bool HeadPose(headmath::Pose* rel, float game[12]);
 // Olho em desenho na vista estereo (#40): tangentes do FOV e posicao no espaco da cabeca (direita, cima,
 // tras; metros). false = fora das passadas por olho. So na thread do jogo.
 bool DrawingEye(float tan[4], float off[3]);
+// O quadro em desenho vai para a vista pela cabeca (estereo ou mono), nao para o painel. [hipotese] So
+// durante o RenderFrame; o quadro pode ainda cair no painel se a passada falhar.
+bool DrawingHeadView();
+// Ponto do mundo do jogo visto pelo olho em desenho, como tangentes (direita, cima). false = fora das
+// passadas por olho ou o ponto esta atras do olho.
+bool EyeTangents(const float world[3], float t[2]);
 }  // namespace head

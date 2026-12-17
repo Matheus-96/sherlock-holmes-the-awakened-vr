@@ -20,7 +20,7 @@ Confiança: **observado** / **[hipótese]** / [relato] (dito pelo usuário).
   - legenda: faixa 512x32 em y = 640 e texto com a fonte 1024x512, em y = 650.
 - Menus (inventário, documentos): só grupo 0, com fundo em tela cheia (1024x638, 1024x768) e botões 185x75. Esses vão para o painel e ficam como estão.
 
-## Camada 2D por olho (implementação, NÃO testada no headset)
+## Camada 2D por olho (testada no headset em 2026-12-16)
 
 - Hook em `0x4D4A30`. Só no grupo 0 e só nas passadas por olho do estéreo (`head::DrawingEye`), a projeção do jogo recebe um ajuste em NDC: `ndc' = s * ndc + c`.
 - `s` e `c` (`headmath::HudPlane`) põem a tela virtual num plano perpendicular ao olhar, parado à frente da cabeça. O FOV assimétrico e o deslocamento de cada olho entram na conta. Teste em `tools/headtest`.
@@ -54,3 +54,40 @@ Confiança: **observado** / **[hipótese]** / [relato] (dito pelo usuário).
 
 - `tr:   2d elemento`: cada elemento visível do grupo, com nome, posição e tamanho.
 - `texto:` (sempre, até 2000 linhas): cada `setText` com o nome do elemento e o texto.
+
+## Sessão no headset (2026-12-16, 21:39–21:42)
+
+- A camada por olho rodou: `hud: camada por olho=144/s`, `s 0.537 0.376 c -0.089 0.035`, como esperado. Os desenhos do grupo 0 saem com `hud=1`. observado
+- Elementos visíveis no grupo 0: `cur_mode_ico` (1000, 744, 24x24), `quest_action` (o ícone da mão; 536, 372, 45x45, mexe um pouco), `aim_sf` (480.5, 371, 63x26). Com legenda: `quest_dialog_textimage` (0, 650, 1024x23.8) e `quest_dialog_bg` (0, 640, 1024x43.8). O grupo 1 é o pós-processo (bloom, DOF) em tela cheia. observado
+- O `setText` da legenda traz o texto inteiro, sem o nome de quem fala: `texto: "quest_dialog_textimage" tipo=3 "Where are my matches?"`. observado
+- Avaliação do usuário: a mão poderia ser mais visível e mais estável em cima do item. A legenda funcionou, mas ficou ruim de ler. Pediu a legenda solta no mundo, acompanhando os movimentos, como no coc-vr.
+
+## Legenda solta no mundo e ícone no item (implementação, NÃO testada no headset)
+
+### Legenda (estilo do coc-vr, rodada 15 de lá)
+
+- O texto vem do `setText` em `quest_dialog_textimage`. A legenda aparece enquanto esse elemento estiver visível (`+0x44A`), ou seja, o jogo ainda decide quando mostrar e quando esconder. Com a legenda desligada nas opções do jogo, nada aparece. [hipótese: o Lua não chama o elemento]
+- A imagem é feita com GDI (`subsart.h`): caixa escura semitransparente, texto branco, fonte que diminui de 44 px até caber. Vai numa camada quad própria do OpenXR (`xr::SetSubtitle`), no espaço LOCAL.
+- A camada fica a 1,2 m, 20° abaixo do horizonte e com 90 cm de largura. Segue a posição da cabeça na hora. No giro, só depois de 30°, deslizando até a frente.
+- Sobre a vista pela cabeça, a legenda original some (texto e fundo). No painel, nada muda: a camada só vai junto com a camada de projeção.
+- Chaves em `[Subtitles]`: `Enable=1` (0 = legenda original), `DistanceCm=120`, `PitchDeg=20`, `WidthCm=90`, `FollowDeg=30`. Valem com o jogo aberto.
+- Log: `xr: legenda pronta` (primeira imagem) e `legenda-escondida=N` na linha `hud:`.
+
+### Ícone de ação
+
+- Em cada passada por olho, o elemento `quest_action` vai para cima do ponto da zona que a mão escolheu: o mesmo ponto de `[Hands] Point`, projetado pelo olho e convertido para a tela 1024x768 através do plano da camada. A disparidade sai a do item. O tamanho é multiplicado por `ActionScalePct`. Tudo volta ao fim do grupo.
+- Sem escolha da mão no quadro (o jogo atrasado em relação à mão), o ícone some naquela passada, em vez de piscar no centro.
+- A escolha da mão ganhou histerese: a zona do quadro anterior leva `[Hands] StickyCm=8` cm de vantagem, no alcance e contra as vizinhas.
+- `0x4D1130` descarta elementos fora de 0..1024 x 0..768, que é o plano de `WidthDeg` (±30° na horizontal, ±23° na vertical). Item fora disso fica sem ícone. [hipótese] O log conta `icone-fora`.
+- Chaves em `[Hud]`: `ActionOnItem=1` (0 = onde o jogo pôs), `ActionScalePct=150`. Log: `icone-no-item`, `icone-fora` e `icone-sem-item` na linha `hud:`.
+
+### Roteiro no headset
+
+1. Andar até uma legenda: ela aparece embaixo, na frente, legível? A original sumiu?
+2. Com a legenda na tela, girar a cabeça devagar para um lado (mais de 30°) e voltar. Andar com o analógico: ela acompanha?
+3. Uma fala longa: a fonte cabe na caixa?
+4. Se o lugar ou o tamanho incomodar, mudar `DistanceCm`, `PitchDeg` ou `WidthCm` no `shvr.ini` da pasta do jogo e salvar (vale sem reabrir).
+5. Aproximar a mão de um item: o ícone fica em cima do item, firme e sem duplicar? O tamanho está bom (`ActionScalePct`)?
+6. Mão no limite do alcance: o ícone pisca?
+7. Item baixo, numa mesa, com a cabeça olhando para frente: aparece o ícone?
+8. Passar por uma porta ou mudar de área: algo em tela cheia fica encolhido num retângulo?
