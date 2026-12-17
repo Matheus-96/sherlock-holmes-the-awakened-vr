@@ -91,3 +91,9 @@ Confiança: **observado** / **[hipótese]** / [relato] (dito pelo usuário).
 6. Mão no limite do alcance: o ícone pisca?
 7. Item baixo, numa mesa, com a cabeça olhando para frente: aparece o ícone?
 8. Passar por uma porta ou mudar de área: algo em tela cheia fica encolhido num retângulo?
+
+## Sessão no headset (2026-12-16, 22:10–22:17)
+
+- Legenda solta no mundo e ícone sobre o item: o usuário aprovou ("tudo funcionando perfeito"). observado
+- Ao usar um item apareceu o retângulo: algo de tela cheia no grupo 0 encolhido pelo plano. O log não diz qual elemento (sem `F11`). observado
+- Correção: se algum elemento visível do grupo 0 cobre quase a tela toda (largura ≥ 900, altura ≥ 650, no canto), o plano fica desligado naquela passada. O elemento cobre a vista inteira, como no jogo, e o ícone e a mira ficam onde o jogo pôs enquanto ele estiver visível. Log: `hud: tela cheia "<nome>"` na primeira vez e `tela-cheia=N` na linha `hud:`. [hipótese: o retângulo é um elemento; se for um desenho sem elemento, o log não mostra o nome]

@@ -33,7 +33,7 @@ BYTE* g_hidden[2] = {};                  // legenda original escondida neste gru
 BYTE g_hiddenWas[2] = {};                // valor de +0x44A antes de esconder
 BYTE* g_moved = nullptr;                 // icone de acao deslocado neste grupo
 float g_movedSaved[4];                   // x, y, largura e altura originais
-std::atomic<long> g_actionMoves{0}, g_subHides{0}, g_actionOff{0}, g_actionHidden{0};
+std::atomic<long> g_actionMoves{0}, g_subHides{0}, g_actionOff{0}, g_actionHidden{0}, g_fullSkips{0};
 BYTE g_movedVisible = 0;  // +0x44A do icone, quando o mod o esconde
 
 IDirect3DDevice9* g_dev = nullptr;
@@ -124,8 +124,10 @@ bool NameIs(const BYTE* e, const char* name) {
 float& F(BYTE* e, int off) { return *reinterpret_cast<float*>(e + off); }
 
 // Os tres elementos que o mod trata, achados pelo nome na lista do grupo (ctx +0x38, contagem +0x40).
-void FindElements(const BYTE* ctx, BYTE** text, BYTE** bg, BYTE** action) {
-    *text = *bg = *action = nullptr;
+// full: primeiro elemento visivel que cobre quase a tela toda (escurecimento, flash): com ele o plano
+// fica desligado, para cobrir a vista inteira como no jogo (senao vira um retangulo).
+void FindElements(const BYTE* ctx, BYTE** text, BYTE** bg, BYTE** action, BYTE** full) {
+    *text = *bg = *action = *full = nullptr;
     __try {
         const int count = *reinterpret_cast<const int*>(ctx + 0x40);
         BYTE* const* list = *reinterpret_cast<BYTE* const* const*>(ctx + 0x38);
@@ -135,9 +137,11 @@ void FindElements(const BYTE* ctx, BYTE** text, BYTE** bg, BYTE** action) {
             if (!*text && NameIs(e, "quest_dialog_textimage")) *text = e;
             else if (!*bg && NameIs(e, "quest_dialog_bg")) *bg = e;
             else if (!*action && NameIs(e, "quest_action")) *action = e;
+            if (!*full && e[kVisible] && F(e, kW) >= 900 && F(e, kH) >= 650 && F(e, kX) <= 62 && F(e, kY) <= 59)
+                *full = e;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *text = *bg = *action = nullptr;
+        *text = *bg = *action = *full = nullptr;
     }
 }
 
@@ -184,8 +188,8 @@ void BeginOverlay(const BYTE* ctx) {
     g_hidden[0] = g_hidden[1] = nullptr;
     g_moved = nullptr;
     WatchIni();
-    BYTE *text = nullptr, *bg = nullptr, *action = nullptr;
-    if (ctx) FindElements(ctx, &text, &bg, &action);
+    BYTE *text = nullptr, *bg = nullptr, *action = nullptr, *full = nullptr;
+    if (ctx) FindElements(ctx, &text, &bg, &action, &full);
     // legenda: a camada propria mostra o texto enquanto o elemento original estiver visivel
     bool subVisible = false;
     __try {
@@ -211,6 +215,19 @@ void BeginOverlay(const BYTE* ctx) {
     float tan[4], off[3];
     if (!g_on || !g_set || !*g_set) return;
     if (!head::DrawingEye(tan, off)) return;
+    if (full) {
+        ++g_fullSkips;
+        static const BYTE* logged = nullptr;
+        if (full != logged) {
+            logged = full;
+            __try {
+                Log("hud: tela cheia \"%.40s\" (%.0f %.0f %.0fx%.0f): plano desligado enquanto visivel",
+                    reinterpret_cast<const char*>(full + 1), F(full, kX), F(full, kY), F(full, kW), F(full, kH));
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+        }
+        return;
+    }
     if (!g_dev || !g_haveProj) {
         ++g_skipped;
         return;
@@ -272,11 +289,11 @@ bool Active() { return g_active; }
 void LogSecond() {
     const long n = g_overlays.exchange(0), skipped = g_skipped.exchange(0);
     const long moves = g_actionMoves.exchange(0), hides = g_subHides.exchange(0);
-    const long off = g_actionOff.exchange(0), hidden = g_actionHidden.exchange(0);
-    if (n || skipped || hides)
-        Log("hud: camada por olho=%ld sem-projecao=%ld icone-no-item=%ld icone-fora=%ld icone-sem-item=%ld "
-            "legenda-escondida=%ld (s %.3f %.3f c %.3f %.3f)",
-            n, skipped, moves, off, hidden, hides, g_s[0], g_s[1], g_c[0], g_c[1]);
+    const long off = g_actionOff.exchange(0), hidden = g_actionHidden.exchange(0), full = g_fullSkips.exchange(0);
+    if (n || skipped || hides || full)
+        Log("hud: camada por olho=%ld sem-projecao=%ld tela-cheia=%ld icone-no-item=%ld icone-fora=%ld "
+            "icone-sem-item=%ld legenda-escondida=%ld (s %.3f %.3f c %.3f %.3f)",
+            n, skipped, full, moves, off, hidden, hides, g_s[0], g_s[1], g_c[0], g_c[1]);
 }
 
 }  // namespace hud
