@@ -24,6 +24,7 @@ float g_countsPerDeg = 10;     // contagens de mouse por grau para a direita; me
 bool g_autoCalibrate = true;
 float g_cursorSpeed = 800;     // cursor nos menus, contagens/s com o analogico no fim
 bool g_injectWithoutFocus = true;
+bool g_pointer = true;         // [Controls] Pointer (#40): o raio do controle no painel move o cursor
 bool g_interact = true;        // [Hands] Interact
 float g_slack = 0.25f;         // [Hands] ReachSlackCm
 float g_sticky = 0.08f;        // [Hands] StickyCm (#40)
@@ -403,6 +404,8 @@ void LoadIni(HMODULE self) {
     g_autoCalibrate = IniInt("Controls", "AutoCalibrate", 1) != 0;
     g_cursorSpeed = IniFloat("Controls", "CursorSpeed", 800);
     g_injectWithoutFocus = IniInt("Controls", "InjectWithoutFocus", 1) != 0;
+    g_pointer = IniInt("Controls", "Pointer", 1) != 0;
+    Log("controles: Pointer=%d", g_pointer);
     g_interact = IniInt("Hands", "Interact", 1) != 0;
     g_slack = IniFloat("Hands", "ReachSlackCm", 25) / 100;
     g_sticky = IniFloat("Hands", "StickyCm", 8) / 100;
@@ -449,12 +452,82 @@ void Init() {
     g_ready = true;
 }
 
+// ---------------------------------------------------------------- ponteiro nos menus (#40)
+// Cursor do jogo: objeto em [[0x7DA290]+8] (o leitor 0x4136A0 passa a ele os eixos do mouse, 0x426320).
+// +0 ligado, +4 escala (x, y), +8/+0xC posicao, +0x10/+0x14 minimo, +0x18/+0x1C maximo (0x426230).
+struct Cursor {
+    bool on;
+    float x, y, minX, minY, maxX, maxY, scaleX, scaleY;
+};
+BYTE* CursorObject() {
+    __try {
+        BYTE* core = *reinterpret_cast<BYTE**>(0x7DA290);
+        return core ? *reinterpret_cast<BYTE**>(core + 8) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+bool ReadCursor(BYTE* o, Cursor* c) {
+    __try {
+        const float* f = reinterpret_cast<const float*>(o);
+        const float* scale = *reinterpret_cast<float* const*>(o + 4);
+        c->on = o[0] != 0;
+        c->x = f[2], c->y = f[3], c->minX = f[4], c->minY = f[5], c->maxX = f[6], c->maxY = f[7];
+        c->scaleX = scale ? scale[0] : 0;
+        c->scaleY = scale ? scale[1] : 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+long g_pointerWrites = 0;
+float g_pointerUv[2] = {};
+
+// No leitor do mouse, antes dos eventos: poe o cursor onde o raio da mao principal toca o painel.
+void DrivePointer(const xr::Controls& c) {
+    const int hp = PrimaryHand();
+    if (!g_pointer || g_game || !c.pointer[hp]) return;
+    BYTE* o = CursorObject();
+    Cursor cur;
+    if (!o || !ReadCursor(o, &cur) || !cur.on || !(cur.maxX > cur.minX) || !(cur.maxY > cur.minY)) return;
+    const float u = c.pointerUv[hp][0], v = c.pointerUv[hp][1];
+    const float x = cur.minX + u * (cur.maxX - cur.minX), y = cur.minY + v * (cur.maxY - cur.minY);
+    __try {
+        reinterpret_cast<float*>(o)[2] = x;
+        reinterpret_cast<float*>(o)[3] = y;
+        ++g_pointerWrites;
+        g_pointerUv[0] = u;
+        g_pointerUv[1] = v;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void LogCursor() {
+    static ULONGLONG last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last < 1000) return;
+    last = now;
+    BYTE* o = CursorObject();
+    Cursor cur;
+    if (!o || !ReadCursor(o, &cur)) return;
+    static Cursor logged{};
+    const bool moved = std::fabs(cur.x - logged.x) > 0.5f || std::fabs(cur.y - logged.y) > 0.5f ||
+                       cur.on != logged.on || cur.maxX != logged.maxX || cur.maxY != logged.maxY;
+    if (!moved && !g_pointerWrites) return;
+    logged = cur;
+    Log("cursor: on=%d (%.1f %.1f) limites (%.0f %.0f)-(%.0f %.0f) escala %.3f %.3f %s ponteiro=%ld uv (%.2f %.2f)",
+        cur.on, cur.x, cur.y, cur.minX, cur.minY, cur.maxX, cur.maxY, cur.scaleX, cur.scaleY,
+        g_game ? "gameplay" : "menu", g_pointerWrites, g_pointerUv[0], g_pointerUv[1]);
+    g_pointerWrites = 0;
+}
+
 void Inject(int kind, void* rgdod, DWORD cbData, DWORD* count, DWORD capacity, HRESULT* hr) {
     if (!g_ready || (kind != 1 && kind != 2) || !rgdod || !count || cbData < 16) return;
     xr::Controls c;
     const bool have = xr::GetControls(&c);
     if (have) {
         Update(c);
+        if (kind == 2) DrivePointer(c);
     } else if (g_lastQpc.QuadPart) {  // controles sumiram: solta tudo
         for (int r = 0; r < kRoles; ++r)
             if (g_locked[r].dev) {
@@ -472,6 +545,7 @@ void Inject(int kind, void* rgdod, DWORD cbData, DWORD* count, DWORD capacity, H
     const bool ok = *hr == S_OK;
     const DWORD got = ok ? *count : 0;
     if (kind == 2) {
+        LogCursor();
         long dx = 0;
         for (DWORD i = 0; i < got; ++i) {
             const DWORD* e = reinterpret_cast<const DWORD*>(static_cast<BYTE*>(rgdod) + i * cbData);

@@ -27,6 +27,10 @@ struct Controls {
     unsigned presses[kButtons] = {};  // contador de apertos: toque curto entre duas leituras nao se perde
     float stick[2][2] = {};           // [mao][x,y], -1..1
     float grip[2] = {}, trigger[2] = {};
+    // #40: raio do controle (pose aim) no painel, so quando o painel esta na tela. uv 0..1 da esquerda e
+    // de cima da imagem do jogo.
+    bool pointer[2] = {};
+    float pointerUv[2][2] = {};
 };
 // O que a imagem de um quadro e; viaja com a textura ate o xrEndFrame.
 struct FrameTag {

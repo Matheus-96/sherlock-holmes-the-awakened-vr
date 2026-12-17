@@ -70,6 +70,10 @@ XrAction g_aPose = XR_NULL_HANDLE, g_aGrip = XR_NULL_HANDLE, g_aTrigger = XR_NUL
          g_aY = XR_NULL_HANDLE, g_aA = XR_NULL_HANDLE, g_aB = XR_NULL_HANDLE, g_aMenu = XR_NULL_HANDLE;
 XrPath g_hands[2] = {};
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+XrAction g_aAim = XR_NULL_HANDLE;  // #40: pose aim (o raio do ponteiro)
+XrSpace g_aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+headmath::Pose g_aimLocal[2];  // so a thread XR
+bool g_aimValid[2] = {};
 bool g_actionsOk = false;
 Controls g_controls;        // g_poseLock
 ULONGLONG g_controlsAt = 0;  // g_poseLock; 0 = sem leitura
@@ -548,6 +552,7 @@ bool InitActions() {
     g_hands[0] = P("/user/hand/left");
     g_hands[1] = P("/user/hand/right");
     if (!MakeAction("hand_pose", XR_ACTION_TYPE_POSE_INPUT, true, &g_aPose) ||
+        !MakeAction("aim_pose", XR_ACTION_TYPE_POSE_INPUT, true, &g_aAim) ||
         !MakeAction("grip", XR_ACTION_TYPE_FLOAT_INPUT, true, &g_aGrip) ||
         !MakeAction("trigger", XR_ACTION_TYPE_FLOAT_INPUT, true, &g_aTrigger) ||
         !MakeAction("stick", XR_ACTION_TYPE_VECTOR2F_INPUT, true, &g_aStick) ||
@@ -560,6 +565,7 @@ bool InitActions() {
         return false;
     const struct { XrAction a; const char* path; } b[] = {
         {g_aPose, "/user/hand/left/input/grip/pose"},      {g_aPose, "/user/hand/right/input/grip/pose"},
+        {g_aAim, "/user/hand/left/input/aim/pose"},        {g_aAim, "/user/hand/right/input/aim/pose"},
         {g_aGrip, "/user/hand/left/input/squeeze/value"},  {g_aGrip, "/user/hand/right/input/squeeze/value"},
         {g_aTrigger, "/user/hand/left/input/trigger/value"}, {g_aTrigger, "/user/hand/right/input/trigger/value"},
         {g_aStick, "/user/hand/left/input/thumbstick"},    {g_aStick, "/user/hand/right/input/thumbstick"},
@@ -582,6 +588,8 @@ bool InitActions() {
         ai.subactionPath = g_hands[h];
         ai.poseInActionSpace.orientation.w = 1;
         if (!Ok(xrCreateActionSpace(g_sess, &ai, &g_handSpace[h]), "espaco da mao")) return false;
+        ai.action = g_aAim;
+        if (!Ok(xrCreateActionSpace(g_sess, &ai, &g_aimSpace[h]), "espaco do ponteiro")) return false;
     }
     XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     at.countActionSets = 1;
@@ -643,6 +651,14 @@ void PublishControls(XrTime t, float refYaw, const float* refPos, bool haveRef) 
             const headmath::Pose local{{q.x, q.y, q.z, q.w}, {p.x, p.y, p.z}};
             hands[h].rel = headmath::Relative(local, refYaw, refPos);
             hands[h].valid = true;
+        }
+        XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
+        g_aimValid[h] = XR_SUCCEEDED(xrLocateSpace(g_aimSpace[h], g_local, t, &aim)) &&
+                        (aim.locationFlags & need) == need;
+        if (g_aimValid[h]) {
+            const XrQuaternionf& q = aim.pose.orientation;
+            const XrVector3f& p = aim.pose.position;
+            g_aimLocal[h] = {{q.x, q.y, q.z, q.w}, {p.x, p.y, p.z}};
         }
     }
     b[kX] = ReadBool(g_aX, XR_NULL_PATH);
@@ -837,6 +853,30 @@ bool Pressed(int vk, bool* down) {
     return edge;
 }
 
+// #40: raio da pose aim de cada mao contra o painel; panel = nullptr quando o painel nao esta na tela.
+void PublishPointer(const XrPosef* panel, bool cylinder, float width, float height) {
+    bool hit[2] = {};
+    float uv[2][2] = {};
+    for (int h = 0; h < 2 && panel; ++h) {
+        if (!g_aimValid[h]) continue;
+        const headmath::Pose& a = g_aimLocal[h];
+        const float fwd[3] = {0, 0, -1};
+        float d[3];
+        headmath::Rotate(a.q, fwd, d);
+        const headmath::Pose p{{panel->orientation.x, panel->orientation.y, panel->orientation.z,
+                                panel->orientation.w},
+                               {panel->position.x, panel->position.y, panel->position.z}};
+        hit[h] = headmath::RayPanel(a.p, d, p, cylinder, g_quadDist, width, height, uv[h]);
+    }
+    EnterCriticalSection(&g_poseLock);
+    for (int h = 0; h < 2; ++h) {
+        g_controls.pointer[h] = hit[h];
+        g_controls.pointerUv[h][0] = uv[h][0];
+        g_controls.pointerUv[h][1] = uv[h][1];
+    }
+    LeaveCriticalSection(&g_poseLock);
+}
+
 DWORD WINAPI XrThread(void*) {
     XrPosef pose{{0, 0, 0, 1}, {0, 0, -2}}, axis{{0, 0, 0, 1}, {0, 0, 0}};
     bool placed = false, recenterDown = false, curveDown = false, pathDown = false;
@@ -943,6 +983,8 @@ DWORD WINAPI XrThread(void*) {
                     cyl.centralAngle = 2 * std::atan(g_quadW / (2 * g_quadDist));
                     cyl.aspectRatio = static_cast<float>(eyeW) / eyeH;
                     layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&cyl);
+                    const float arc = cyl.radius * cyl.centralAngle;
+                    PublishPointer(&axis, true, arc, arc / cyl.aspectRatio);
                 } else {
                     quad.space = g_local;
                     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -951,11 +993,14 @@ DWORD WINAPI XrThread(void*) {
                     quad.pose = pose;
                     quad.size = {g_quadW, g_quadW * eyeH / eyeW};
                     layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad);
+                    PublishPointer(&pose, false, quad.size.width, quad.size.height);
                 }
                 end.layerCount = 1;
                 ++shown;
             }
         }
+        if (!(end.layerCount && layers[0] != reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj)))
+            PublishPointer(nullptr, false, 0, 0);  // painel fora da tela: sem ponteiro
         const bool sent = Ok(xrEndFrame(g_sess, &end), "xrEndFrame");
         LeaveCriticalSection(&g_lock);
         if (!sent) {
