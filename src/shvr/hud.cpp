@@ -134,6 +134,8 @@ void FindElements(const BYTE* ctx, BYTE** text, BYTE** bg, BYTE** action, BYTE**
         for (int i = 0; i < count && i < 4096; ++i) {
             BYTE* e = list[i];
             if (!e) continue;
+            // a lista tem os dois grupos: so o 0 (bit 5 de +0x11C), como em 0x4D4A30
+            if ((*reinterpret_cast<const DWORD*>(e + 0x11C) >> 5) & 1) continue;
             if (!*text && NameIs(e, "quest_dialog_textimage")) *text = e;
             else if (!*bg && NameIs(e, "quest_dialog_bg")) *bg = e;
             else if (!*action && NameIs(e, "quest_action")) *action = e;

@@ -853,10 +853,40 @@ bool Pressed(int vk, bool* down) {
     return edge;
 }
 
+// Filtro "1 euro" (Casiez 2012): parado, corte baixo (sem tremor); rapido, corte alto (sem atraso).
+struct OneEuro {
+    float x = 0, dx = 0;
+    bool have = false;
+    static float Alpha(float cutoff, float dt) {
+        const float tau = 1 / (6.2831853f * cutoff);
+        return 1 / (1 + tau / dt);
+    }
+    float Step(float v, float dt, float minCutoff, float beta) {
+        if (!have || dt <= 0) {
+            have = true;
+            x = v;
+            dx = 0;
+            return v;
+        }
+        const float rawDx = (v - x) / dt;
+        dx += Alpha(1.0f, dt) * (rawDx - dx);
+        x += Alpha(minCutoff + beta * std::fabs(dx), dt) * (v - x);
+        return x;
+    }
+};
+float g_pointerHz = 1.0f, g_pointerBeta = 4.0f;  // [Controls] PointerSmoothHz, PointerBeta
+
 // #40: raio da pose aim de cada mao contra o painel; panel = nullptr quando o painel nao esta na tela.
 void PublishPointer(const XrPosef* panel, bool cylinder, float width, float height) {
     bool hit[2] = {};
     float uv[2][2] = {};
+    static OneEuro filt[2][2];
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    const float dt = last.QuadPart ? static_cast<float>(now.QuadPart - last.QuadPart) / freq.QuadPart : 0;
+    last = now;
     for (int h = 0; h < 2 && panel; ++h) {
         if (!g_aimValid[h]) continue;
         const headmath::Pose& a = g_aimLocal[h];
@@ -867,7 +897,14 @@ void PublishPointer(const XrPosef* panel, bool cylinder, float width, float heig
                                 panel->orientation.w},
                                {panel->position.x, panel->position.y, panel->position.z}};
         hit[h] = headmath::RayPanel(a.p, d, p, cylinder, g_quadDist, width, height, uv[h]);
+        // o filtro roda em u e v; ao sair do painel ele recomeca (sem arrastar de onde parou)
+        for (int k = 0; k < 2; ++k)
+            if (hit[h]) uv[h][k] = filt[h][k].Step(uv[h][k], dt > 0.1f ? 0 : dt, g_pointerHz, g_pointerBeta);
+            else filt[h][k].have = false;
     }
+    if (!panel)
+        for (auto& hand : filt)
+            for (auto& f : hand) f.have = false;
     EnterCriticalSection(&g_poseLock);
     for (int h = 0; h < 2; ++h) {
         g_controls.pointer[h] = hit[h];
@@ -1303,6 +1340,10 @@ void Load(HMODULE self) {
     g_dumpEyes = GetPrivateProfileIntA("XR", "DumpEyes", 0, path);
     strcpy_s(g_ini, path);
     ReadSubtitleIni();
+    g_pointerHz = GetPrivateProfileIntA("Controls", "PointerSmoothCentiHz", 100, path) / 100.0f;
+    g_pointerBeta = GetPrivateProfileIntA("Controls", "PointerBeta", 4, path) * 1.0f;
+    if (g_pointerHz < 0.05f) g_pointerHz = 0.05f;
+    Log("xr: ponteiro filtrado: corte %.2f Hz parado, beta %.0f", g_pointerHz, g_pointerBeta);
     strcpy_s(g_dir, path);
     if (char* slash = strrchr(g_dir, '\\')) slash[1] = 0;
     Log("xr: Mode=%d TestColor=%d tela %.2f m a %.2f m Curved=%d Decouple=%d RefreshRate=%d Roundtrip=%d",

@@ -126,3 +126,10 @@ Em cada tela: apontar o controle principal para dois ou três botões e clicar c
 5. Inspeção de um objeto, se aparecer.
 6. Um minigame, se aparecer.
 7. Apontar para fora do painel e mexer o analógico: o cursor anda pelo analógico?
+
+### Sessão no headset (2026-12-16, 22:29–22:33)
+
+- O cursor é o objeto lido estaticamente: limites (0 0)-(1024 768), escala 0,8, `on=1` nos menus e `on=0` no gameplay. O ponteiro moveu o cursor (`ponteiro=72` escritas/s, uv coerente com a posição). observado
+- O cursor tremia muito. Correção: filtro "1 euro" em u e v na thread XR. `[Controls] PointerSmoothCentiHz=100` (corte parado, 1 Hz) e `PointerBeta=4` (o corte sobe com a velocidade). Lidos ao abrir o jogo.
+- Os ícones voltaram a ficar ruins: a lista de `ctx+0x38` tem os dois grupos, e a busca de tela cheia pegava `hdr_effect_bloom` e `hdr_effect_depth_of_field` (grupo 1, sempre visíveis), desligando o plano. Correção: a busca considera só o grupo 0 (bit 5 de `+0x11C` zerado). observado
+- Elemento de tela cheia do grupo 0 visto: `dialog_fade_sf` (0 0 1024x768), o escurecimento. observado
