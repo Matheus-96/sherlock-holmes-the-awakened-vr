@@ -16,6 +16,10 @@ float g_dist = 1.5f;        // [Hud] DistCm, em metros
 float g_halfX = 0.577f;     // meia largura do plano em tangente, de [Hud] WidthDeg
 float g_halfY = 0.433f;     // a tela virtual do jogo e 1024x768 (4:3)
 
+char g_ini[MAX_PATH] = "";
+FILETIME g_iniTime{};
+int g_widthDeg = 60;
+
 IDirect3DDevice9* g_dev = nullptr;
 D3DMATRIX g_proj;           // ultima projecao que o jogo passou (a dele, sem ajuste)
 bool g_haveProj = false;
@@ -36,6 +40,33 @@ void Adjust(const D3DMATRIX& p) {
     }
 }
 
+void ReadIni() {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (GetFileAttributesExA(g_ini, GetFileExInfoStandard, &a)) g_iniTime = a.ftLastWriteTime;
+    g_on = GetPrivateProfileIntA("Hud", "Overlay", 1, g_ini) != 0;
+    const int distCm = GetPrivateProfileIntA("Hud", "DistCm", 150, g_ini);
+    const int widthDeg = GetPrivateProfileIntA("Hud", "WidthDeg", 60, g_ini);
+    if (distCm >= 30 && distCm <= 1000) g_dist = distCm / 100.0f;
+    if (widthDeg >= 10 && widthDeg <= 150) {
+        g_widthDeg = widthDeg;
+        g_halfX = std::tan(widthDeg * 0.5f * 0.01745329252f);
+        g_halfY = g_halfX * 768.0f / 1024.0f;
+    }
+    Log("hud: Overlay=%d DistCm=%d WidthDeg=%d", g_on, static_cast<int>(g_dist * 100 + 0.5f), g_widthDeg);
+}
+
+// As tres chaves valem com o jogo aberto: rele quando o shvr.ini muda (no maximo uma vez por segundo).
+void WatchIni() {
+    static ULONGLONG checked = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!g_ini[0] || now - checked < 1000) return;
+    checked = now;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (GetFileAttributesExA(g_ini, GetFileExInfoStandard, &a) &&
+        CompareFileTime(&a.ftLastWriteTime, &g_iniTime) != 0)
+        ReadIni();
+}
+
 }  // namespace
 
 void Load(HMODULE self, const SetTransformFn* original) {
@@ -46,15 +77,8 @@ void Load(HMODULE self, const SetTransformFn* original) {
     char* dot = strrchr(path, '.');
     if (!dot) return;
     strcpy_s(dot, path + MAX_PATH - dot, ".ini");
-    g_on = GetPrivateProfileIntA("Hud", "Overlay", 1, path) != 0;
-    const int distCm = GetPrivateProfileIntA("Hud", "DistCm", 150, path);
-    const int widthDeg = GetPrivateProfileIntA("Hud", "WidthDeg", 60, path);
-    if (distCm >= 30 && distCm <= 1000) g_dist = distCm / 100.0f;
-    if (widthDeg >= 10 && widthDeg <= 150) {
-        g_halfX = std::tan(widthDeg * 0.5f * 0.01745329252f);
-        g_halfY = g_halfX * 768.0f / 1024.0f;
-    }
-    Log("hud: Overlay=%d DistCm=%d WidthDeg=%d", g_on, static_cast<int>(g_dist * 100 + 0.5f), widthDeg);
+    strcpy_s(g_ini, path);
+    ReadIni();
 }
 
 const D3DMATRIX* OnSetTransform(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE t, const D3DMATRIX* m) {
@@ -69,6 +93,7 @@ const D3DMATRIX* OnSetTransform(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE t, 
 
 void BeginOverlay() {
     g_active = false;
+    WatchIni();
     if (!g_on || !g_set || !*g_set) return;
     float tan[4], off[3];
     if (!head::DrawingEye(tan, off)) return;
@@ -88,6 +113,8 @@ void EndOverlay() {
     g_active = false;
     (*g_set)(g_dev, D3DTS_PROJECTION, &g_proj);  // o que o jogo acredita estar no device
 }
+
+bool Active() { return g_active; }
 
 void LogSecond() {
     const long n = g_overlays.exchange(0), skipped = g_skipped.exchange(0);

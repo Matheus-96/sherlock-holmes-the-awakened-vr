@@ -15,5 +15,6 @@ const D3DMATRIX* OnSetTransform(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE t, 
 // Em volta do grupo 0 da interface.
 void BeginOverlay();
 void EndOverlay();
+bool Active();  // a projecao do olho esta no device agora
 void LogSecond();
 }  // namespace hud

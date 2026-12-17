@@ -454,6 +454,7 @@ char __stdcall GuiFlushHook(void* ctx, int group) {
     if (overlay) hud::BeginOverlay();
     const char r = GuiFlushOrig(ctx, group);
     if (overlay) hud::EndOverlay();
+    probe::FlushPart("gui fim", group & 0xFF);
     return r;
 }
 GAME_DETOUR(QueueFlush, OnQueueFlush)

@@ -4,6 +4,7 @@
 //  - #40: dentro do RenderFlush, cada desenho em detalhe ("tr:   2d"): FVF, shader, textura, matrizes e
 //    o primeiro vertice. Responde se a camada 2D usa vertices ja transformados (XYZRHW) ou a projecao.
 #include "probe.h"
+#include "hud.h"
 #include "log.h"
 
 #include <atomic>
@@ -118,9 +119,9 @@ void LogFlushDraw(Dev d, const char* call, D3DPRIMITIVETYPE t, UINT prims, UINT 
     IDirect3DVertexBuffer9* vb = nullptr;
     if (!up) d->GetStreamSource(0, &vb, &offset, &stride);
     Log("tr:   2d %s tipo=%d prims=%u inicio=%u fvf=0x%lx vs=%p decl=%p tex=%p %ux%u stride=%u "
-        "vp=%lu,%lu %lux%lu blend=%lu z=%lu",
+        "vp=%lu,%lu %lux%lu blend=%lu z=%lu hud=%d",
         call, t, prims, first, fvf, vs, decl, tex, tw, th, stride, vp.X, vp.Y, vp.Width, vp.Height, blend,
-        zen);
+        zen, hud::Active());
     float v[8] = {};
     int n = stride >= 4 ? static_cast<int>(stride / 4) : 0;
     if (n > 8) n = 8;

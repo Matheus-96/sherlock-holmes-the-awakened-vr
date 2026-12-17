@@ -27,3 +27,17 @@ Confiança: **observado** / **[hipótese]** / [relato] (dito pelo usuário).
 - A projeção do jogo volta ao device no fim do grupo. Painel, mono e grupo 1 não mudam.
 - Chaves em `[Hud]`: `Overlay=1` (0 = como o jogo), `DistCm=150`, `WidthDeg=60` (a tela 4:3 do jogo, vista da cabeça).
 - Log por segundo: `hud: camada por olho=N` (2 por quadro no estéreo) e `sem-projecao` (grupo 0 sem projeção conhecida: fica como o jogo).
+- As três chaves valem com o jogo aberto: o mod relê o `shvr.ini` quando ele muda.
+- Outros chamadores de `0x4D4A30`: `0x447540` (quadro só de interface: BeginScene, grupo 0, EndAndPresent) e `0x4ACE40` (de `0x403B90`). Os dois rodam fora das passadas por olho, então ficam como o jogo.
+- Valores esperados com o padrão, o FOV medido e 63 mm entre os olhos: o centro da camada fica cerca de 57 px à direita do centro do olho esquerdo e 57 px à esquerda no direito (olho com 1280 px), e cerca de 18 px acima nos dois. O log mostra `c` ≈ ±0,089 e 0,035.
+
+### Roteiro no headset
+
+`F11` com o ícone de ação na tela: o traço marca `hud=1` nos desenhos do grupo 0 em cada passada.
+
+1. Olhar para um item até aparecer o ícone de ação (a mão). Ele fica nítido, sem duplicar? Parece a que distância?
+2. Pôr a mão do Sherlock embaixo do ícone: incomoda ver o ícone por cima da mão?
+3. Andar até uma legenda aparecer: dá para ler? O tamanho está bom?
+4. Passar por uma porta ou mudar de área: algum escurecimento ou tela cheia fica encolhido num retângulo?
+5. Comparar: trocar `Overlay=1` por `0` no `shvr.ini` da pasta do jogo, salvar e olhar o ícone de novo (vale sem reabrir). Voltar a `1`.
+6. Se o tamanho ou a distância incomodarem, mudar `WidthDeg` (padrão 60) ou `DistCm` (padrão 150) e salvar.
