@@ -107,4 +107,19 @@ inline void EyeProjection(float m[16], float tanLeft, float tanRight, float tanU
     m[9] = (tanUp + tanDown) / (tanUp - tanDown);
 }
 
+// Camada 2D do jogo (#40) como um plano parado a frente da cabeca: o centro do plano fica a "dist" metros
+// na direcao do olhar; as bordas (NDC -1 e 1) ficam nas meias tangentes halfX e halfY vistas da cabeca.
+// Para um olho com as tangentes t (esquerda, direita, cima, baixo, sinais do XrFovf) e deslocado "off"
+// da cabeca (direita, cima, tras; metros), o NDC do jogo vai ao NDC do olho por ndc' = s * ndc + c.
+// Exato para o plano perpendicular ao olhar (olhos paralelos a cabeca).
+inline void HudPlane(const float t[4], const float off[3], float dist, float halfX, float halfY, float s[2],
+                     float c[2]) {
+    const float depth = dist + off[2];  // o olho atras da cabeca ve o plano mais longe
+    const float w = t[1] - t[0], h = t[2] - t[3];
+    s[0] = 2 * halfX * dist / (depth * w);
+    s[1] = 2 * halfY * dist / (depth * h);
+    c[0] = (-2 * off[0] / depth - (t[1] + t[0])) / w;
+    c[1] = (-2 * off[1] / depth - (t[2] + t[3])) / h;
+}
+
 }  // namespace headmath

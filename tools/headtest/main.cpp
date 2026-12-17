@@ -120,6 +120,34 @@ int main() {
     const float want[2] = {std::tan(49 * kDeg), std::tan(50 * kDeg)}, got[2] = {coverH, coverV};
     Check("frustum justo", got, want, 2);
 
+    {
+        // camada 2D (#40): olho esquerdo do Quest 2 (L-49 R45 U48 D-50), 32 mm a esquerda, plano a 1,5 m
+        const float t[4] = {std::tan(-49 * kDeg), std::tan(45 * kDeg), std::tan(48 * kDeg),
+                            std::tan(-50 * kDeg)};
+        const float off[3] = {-0.032f, 0, 0};
+        const float dist = 1.5f, hx = std::tan(30 * kDeg), hy = hx * 0.75f;
+        float sc[2], ct[2];
+        HudPlane(t, off, dist, hx, hy, sc, ct);
+        // um ponto do plano visto pelo olho: tangente -> NDC do olho
+        auto ndcOf = [&](float x, float y, float out[2]) {
+            const float tx = (x * hx * dist - off[0]) / (dist + off[2]);
+            const float ty = (y * hy * dist - off[1]) / (dist + off[2]);
+            out[0] = (2 * tx - (t[1] + t[0])) / (t[1] - t[0]);
+            out[1] = (2 * ty - (t[2] + t[3])) / (t[2] - t[3]);
+        };
+        const float pts[3][2] = {{0, 0}, {1, -1}, {-0.5f, 0.8f}};
+        for (const auto& p : pts) {
+            float want[2], got[2] = {sc[0] * p[0] + ct[0], sc[1] * p[1] + ct[1]};
+            ndcOf(p[0], p[1], want);
+            Check("camada 2D no plano a frente da cabeca", got, want, 2);
+        }
+        // sem deslocamento e com o FOV simetrico, o centro fica no centro
+        const float sym[4] = {-1, 1, 1, -1}, zero[3] = {0, 0, 0};
+        HudPlane(sym, zero, dist, 1, 1, sc, ct);
+        const float id[4] = {1, 1, 0, 0}, got[4] = {sc[0], sc[1], ct[0], ct[1]};
+        Check("camada 2D sem olho deslocado e o proprio jogo", got, id, 4);
+    }
+
     std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
     // andar: a direcao do passo gira como a vista (frente = -tras)
     Pose yawOnly;

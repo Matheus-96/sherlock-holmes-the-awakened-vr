@@ -26,6 +26,7 @@ double g_time = 0;      // copia do argumento de tempo desse CamSet (o original 
 bool g_apply = false, g_world = false;
 bool g_broken = false;  // projecao ilegivel: a camera deixa de seguir a cabeca
 bool g_wide = false;    // alargar o FOV nos CamSet desta camera
+bool g_drawingHead = false;  // dentro do RenderFrame de um quadro da vista pela cabeca (#40)
 int g_eye = -1;         // olho em desenho: a projecao dele entra em +0x19C
 float g_coverH = 0, g_coverV = 0;  // meias tangentes que contem os dois olhos
 xr::Head g_head;
@@ -280,13 +281,17 @@ bool RenderFrame(const Engine& game, void* core) {
     LARGE_INTEGER start;
     QueryPerformanceCounter(&start);
     g_world = false;
+    g_drawingHead = headView;
     if (stereo) CameraForEye(game, 0);
     bool ok = game.renderFrame(core);
     if (g_testTwoPasses && !headView && ok && KeepLeft()) {  // exercita a reentrada no menu
         ok = game.renderFrame(core);
         g_tag.stereo = ok;
     }
-    if (!headView) return ok;
+    if (!headView) {
+        g_drawingHead = false;
+        return ok;
+    }
 
     if (!g_world) {
         g_reason = "sem mundo no quadro";
@@ -317,6 +322,7 @@ bool RenderFrame(const Engine& game, void* core) {
     }
     // fora do desenho a camera volta ao centro da cabeca, com o FOV do jogo
     g_eye = -1;
+    g_drawingHead = false;
     g_wide = false;
     game.camSet(g_cam, g_out, &g_time);
     return ok;
@@ -352,6 +358,33 @@ void AfterFov() {
     g_aspect[1] = g_savedAspect[1];
     *reinterpret_cast<BYTE*>(0x007D3DB4) = g_savedFixed;
     g_aspect = nullptr;
+}
+
+bool DrawingEye(float tan[4], float off[3]) {
+    if (g_eye < 0) return false;
+    const xr::Eye& e = g_head.eye[g_eye];
+    for (int i = 0; i < 4; ++i) tan[i] = e.tan[i];
+    const headmath::Pose& h = g_head.local;
+    const float inv[4] = {-h.q[0], -h.q[1], -h.q[2], h.q[3]};
+    const float d[3] = {e.local.p[0] - h.p[0], e.local.p[1] - h.p[1], e.local.p[2] - h.p[2]};
+    headmath::Rotate(inv, d, off);
+    return true;
+}
+
+bool DrawingHeadView() { return g_drawingHead; }
+
+bool EyeTangents(const float world[3], float t[2]) {
+    if (g_eye < 0) return false;
+    float xf[12];  // o mesmo transform que CameraForEye passou ao CamSet: direita, cima, tras, posicao
+    headmath::Compose(g_orig, g_head.eye[g_eye].rel, xf);
+    const float d[3] = {world[0] - xf[9], world[1] - xf[10], world[2] - xf[11]};
+    const float x = d[0] * xf[0] + d[1] * xf[1] + d[2] * xf[2];
+    const float y = d[0] * xf[3] + d[1] * xf[4] + d[2] * xf[5];
+    const float z = d[0] * xf[6] + d[1] * xf[7] + d[2] * xf[8];
+    if (z > -0.05f) return false;
+    t[0] = x / -z;
+    t[1] = y / -z;
+    return true;
 }
 
 void AfterProjection(BYTE* cam) {

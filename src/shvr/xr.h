@@ -43,4 +43,8 @@ bool CaptureLeft(IDirect3DDevice9* dev);  // entre as passadas: backbuffer -> ol
 void RequestDump();                    // [XR] DumpEyes=1: grava os dois olhos do proximo quadro em BMP
 void ReleaseDevice();                  // solta o que prende o device D3D9 (antes de CreateDevice/Reset)
 void Shutdown();                       // encerra a sessao e a instancia OpenXR
+// Legenda do gameplay (#40) numa camada propria, solta no mundo (estilo do coc-vr): so aparece sobre a
+// vista pela cabeca. nullptr ou vazio = esconder. Qualquer thread.
+void SetSubtitle(const wchar_t* text);
+bool SubtitleOk();                     // [Subtitles] Enable=1 e a camada nao falhou
 }  // namespace xr

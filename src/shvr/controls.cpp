@@ -26,6 +26,7 @@ float g_cursorSpeed = 800;     // cursor nos menus, contagens/s com o analogico 
 bool g_injectWithoutFocus = true;
 bool g_interact = true;        // [Hands] Interact
 float g_slack = 0.25f;         // [Hands] ReachSlackCm
+float g_sticky = 0.08f;        // [Hands] StickyCm (#40)
 int g_point = 0;               // [Hands] Point: 0 = zona+0x174, 1 = zona+0x188
 float g_testHand = 0, g_testHandDown = 0;  // [Hands] TestHandCm / TestHandDownCm (sem headset)
 bool g_handLog = true;         // [Debug] HandLog
@@ -341,8 +342,9 @@ struct PickInfo {
     DWORD handle = 0;
     int zone = -1;
     float d174 = 0, d188 = 0, r180 = 0, r184 = 0, reach = 0;
+    float point[3] = {};  // ponto medido da zona (+0x174 ou +0x188)
 };
-PickInfo g_best, g_logged;
+PickInfo g_best, g_logged, g_previous;  // g_previous: a escolha do quadro anterior (#40)
 float g_hand[3] = {};
 bool g_handOk = false, g_handTest = false;
 long g_handFrame = -1, g_frame = 0;
@@ -403,6 +405,7 @@ void LoadIni(HMODULE self) {
     g_injectWithoutFocus = IniInt("Controls", "InjectWithoutFocus", 1) != 0;
     g_interact = IniInt("Hands", "Interact", 1) != 0;
     g_slack = IniFloat("Hands", "ReachSlackCm", 25) / 100;
+    g_sticky = IniFloat("Hands", "StickyCm", 8) / 100;
     g_point = IniInt("Hands", "Point", 0);
     g_testHand = IniFloat("Hands", "TestHandCm", 0) / 100;
     g_testHandDown = IniFloat("Hands", "TestHandDownCm", 0) / 100;
@@ -411,6 +414,7 @@ void LoadIni(HMODULE self) {
         "CursorSpeed=%.0f InjectWithoutFocus=%d",
         g_left ? "L" : "R", g_snap ? "snap" : "smooth", g_turnSpeedDeg, g_snapDeg, g_countsPerDeg,
         g_autoCalibrate, g_cursorSpeed, g_injectWithoutFocus);
+    Log("maos: StickyCm=%.0f", g_sticky * 100);
     Log("maos: Interact=%d ReachSlackCm=%.0f Point=%s TestHandCm=%.0f TestHandDownCm=%.0f HandLog=%d", g_interact,
         g_slack * 100, g_point ? "+0x188" : "+0x174", g_testHand * 100, g_testHandDown * 100, g_handLog);
 }
@@ -512,15 +516,22 @@ bool PickZone(BYTE* cam, BYTE* obj, int zone) {
         const float* p188 = reinterpret_cast<const float*>(z + 0x188);
         const float r184 = *reinterpret_cast<const float*>(z + 0x184);
         const float r180 = *reinterpret_cast<const float*>(z + 0x180);
-        const float d174 = Dist(hand, p174), d188 = Dist(hand, p188);
+        float d174 = Dist(hand, p174), d188 = Dist(hand, p188);
+        const DWORD id = *reinterpret_cast<const DWORD*>(obj + 4);
+        const DWORD handle = (id & 0xFFFFFF) | (static_cast<DWORD>(zone) << 24);
+        // #40: a zona do quadro anterior leva vantagem (StickyCm): segura no limite do alcance e so perde
+        // para uma vizinha claramente mais perto. As distancias guardadas ja sao as efetivas.
+        if (handle == g_previous.handle) {
+            d174 -= g_sticky;
+            d188 -= g_sticky;
+        }
         const float d = g_point ? d188 : d174;
         const float reach = std::sqrt(r184 > 0 ? r184 : 0) + g_slack;
         if (!(d <= reach)) return true;
         DWORD* slot = reinterpret_cast<DWORD*>(cam + 0x39C);
         // 0x4F3780 zera +0x39C a cada quadro: vazio = primeira zona aceita no quadro
         if (*slot && g_best.handle && d >= (g_point ? g_best.d188 : g_best.d174)) return true;
-        const DWORD id = *reinterpret_cast<const DWORD*>(obj + 4);
-        *slot = (id & 0xFFFFFF) | (static_cast<DWORD>(zone) << 24);
+        *slot = handle;
         g_best.handle = *slot;
         g_best.zone = zone;
         g_best.d174 = d174;
@@ -528,6 +539,7 @@ bool PickZone(BYTE* cam, BYTE* obj, int zone) {
         g_best.r180 = r180;
         g_best.r184 = r184;
         g_best.reach = reach;
+        memcpy(g_best.point, g_point ? p188 : p174, sizeof(g_best.point));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -536,7 +548,11 @@ bool PickZone(BYTE* cam, BYTE* obj, int zone) {
 
 void OnPresent() {
     ++g_frame;
-    if (!g_handLog) return;
+    if (!g_handLog) {  // a escolha vale um quadro, com ou sem log
+        g_previous = g_best;
+        g_best = PickInfo{};
+        return;
+    }
     // o objeto escolhido pela mao, quando muda (o valor fica em g_best ate outro quadro escolher)
     static long quiet = 0;
     if (g_best.handle && (g_best.handle != g_logged.handle || g_best.zone != g_logged.zone)) {
@@ -551,6 +567,7 @@ void OnPresent() {
         g_logged = PickInfo{};
     }
     if (g_best.handle) quiet = 0;
+    g_previous = g_best;
     g_best = PickInfo{};
     static ULONGLONG last = 0;
     const ULONGLONG now = GetTickCount64();
@@ -562,6 +579,13 @@ void OnPresent() {
             g_handTest ? " teste" : "");
     if (g_secPress || g_secDx) Log("controles: apertos=%ld dx injetado=%ld", g_secPress, g_secDx);
     g_secPress = g_secDx = 0;
+}
+
+bool ActionPoint(float out[3]) {
+    const PickInfo& p = g_best.handle ? g_best : g_previous;
+    if (!p.handle) return false;
+    memcpy(out, p.point, sizeof(p.point));
+    return true;
 }
 
 }  // namespace controls

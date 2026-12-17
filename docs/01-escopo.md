@@ -26,6 +26,9 @@ Confiança: **observado** / **[hipótese]**. O que não tem marca é decisão do
 - Diálogos e cutscenes: painel curvo por padrão; chave no ini liga estéreo nas cenas, para comparar no headset.
 - Menus, inspeção, mapa e minigames: painel curvo, com o ponteiro do controle no lugar do mouse.
 - HUD e legendas: camada própria desde o começo, com as legendas redesenhadas paradas no mundo.
+- Decisões de 2026-12-16 (#40):
+  - o ícone de ação (a mão) vai para perto do objeto escolhido, não fica no centro da vista;
+  - as legendas seguem o estilo do coc-vr (rodada 15 do `docs/04-decisoes.md` de lá): texto lido do jogo e redesenhado pelo mod numa camada OpenXR própria, solta no mundo (~1,2 m à frente, ~20° abaixo do horizonte), que acompanha o andar na hora e o giro só depois de ~30°; fundo escuro semitransparente; a legenda original some no gameplay; ajustes no ini.
 - Inventário: continua sendo o menu normal do jogo, no painel, como a pausa. Sem roda radial (decisão do grill da Fase 5, no lugar da decisão da Fase 1).
 
 ## Lanterna

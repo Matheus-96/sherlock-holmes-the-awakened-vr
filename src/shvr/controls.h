@@ -13,4 +13,7 @@ void Inject(int kind, void* rgdod, DWORD cbData, DWORD* count, DWORD capacity, H
 // nao roda.
 bool PickZone(BYTE* cam, BYTE* obj, int zone);
 void OnPresent();  // fim do quadro: logs "mao:" e "mao-pick:"
+// #40: ponto da zona escolhida pela mao no mundo do jogo (o mesmo de [Hands] Point), do quadro atual ou
+// do anterior. false = a mao nao escolheu nada.
+bool ActionPoint(float out[3]);
 }  // namespace controls
