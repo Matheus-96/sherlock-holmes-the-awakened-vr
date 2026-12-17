@@ -361,6 +361,70 @@ void Transform(D3DTRANSFORMSTATETYPE t, const D3DMATRIX* m) {
     }
 }
 
+// Elementos da interface (stillframe): nome em +1, visivel em +0x44A, x/y em +0x410/+0x414, largura e
+// altura em +0x420/+0x428, grupo no bit 5 de +0x11C (leitura de 0x4D4A30, 0x4D1130 e 0x4CE440).
+void ElementName(const BYTE* e, char* out, int n) {
+    int i = 0;
+    __try {
+        for (; i < n - 1; ++i) {
+            const char c = static_cast<char>(e[1 + i]);
+            if (c < 32 || c > 126) break;
+            out[i] = c;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    out[i] = 0;
+}
+
+void GuiElements(const BYTE* ctx, int group) {
+    if (!Tracing() || !g_inFlush) return;
+    __try {
+        const int count = *reinterpret_cast<const int*>(ctx + 0x40);
+        const BYTE* const* list = *reinterpret_cast<const BYTE* const* const*>(ctx + 0x38);
+        int shown = 0;
+        for (int i = 0; i < count && i < 4096; ++i) {
+            const BYTE* e = list[i];
+            if (!e || !e[0x44A]) continue;
+            const DWORD flags = *reinterpret_cast<const DWORD*>(e + 0x11C);
+            if (static_cast<int>((flags >> 5) & 1) != group) continue;
+            if (++shown > 40) break;
+            char name[64];
+            ElementName(e, name, sizeof(name));
+            const float* f = reinterpret_cast<const float*>(e);
+            Log("tr:   2d elemento %p \"%s\" x=%.1f y=%.1f w=%.1f h=%.1f flags=0x%lx", e, name, f[0x410 / 4],
+                f[0x414 / 4], f[0x420 / 4], f[0x428 / 4], flags);
+        }
+        Log("tr:   2d grupo %d: %d elementos, %d visiveis", group, count, shown);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("tr:   2d grupo %d: lista ilegivel", group);
+    }
+}
+
+// Texto posto num elemento: variavel do jogo com o tipo em +0x48 e o valor em +0x40 (3 = texto largo).
+// Sempre registra (com teto): e por aqui que a legenda chega.
+void SetText(const BYTE* elem, const BYTE* var) {
+    static int lines = 0;
+    if (lines >= 2000) return;
+    ++lines;
+    char name[64], text[240];
+    ElementName(elem, name, sizeof(name));
+    int type = -1, n = 0;
+    __try {
+        type = *reinterpret_cast<const int*>(var + 0x48);
+        if (type == 3) {
+            const wchar_t* w = *reinterpret_cast<const wchar_t* const*>(var + 0x40);
+            for (; w && w[n] && n < static_cast<int>(sizeof(text)) - 1; ++n)
+                text[n] = w[n] < 32 ? ' ' : (w[n] < 127 ? static_cast<char>(w[n]) : '?');
+        } else if (type == 2) {
+            const char* c = *reinterpret_cast<const char* const*>(var + 0x40);
+            for (; c && c[n] && n < static_cast<int>(sizeof(text)) - 1; ++n) text[n] = c[n] < 32 ? ' ' : c[n];
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    text[n] = 0;
+    Log("texto: \"%s\" tipo=%d \"%s\"", name, type, text);
+}
+
 void FlushPart(const char* name, DWORD arg) {
     if (!Tracing() || !g_inFlush) return;
     FlushDraws();

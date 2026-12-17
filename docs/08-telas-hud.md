@@ -41,3 +41,16 @@ Confiança: **observado** / **[hipótese]** / [relato] (dito pelo usuário).
 4. Passar por uma porta ou mudar de área: algum escurecimento ou tela cheia fica encolhido num retângulo?
 5. Comparar: trocar `Overlay=1` por `0` no `shvr.ini` da pasta do jogo, salvar e olhar o ícone de novo (vale sem reabrir). Voltar a `1`.
 6. Se o tamanho ou a distância incomodarem, mudar `WidthDeg` (padrão 60) ou `DistCm` (padrão 150) e salvar.
+
+## Legenda e ícone de ação: leitura estática (2026-12-16)
+
+- Legenda do gameplay: Lua `quest_dialog_onPhraseStart` (bloco 3954) busca o texto no locale e chama `image:setText(txt, font_size, font)` no elemento `quest_dialog_textimage`. O fundo é `quest_dialog_bg`. `quest_dialog_onPhraseEnd` esconde os dois (`visible = false`). A opção do jogo vem de `setup:subtitles()`. observado
+- `setText` com variável é `0x4CE440`: thiscall (elemento em ECX), argumentos (variável, tamanho, fonte), `ret 0xC`. A variável tem o tipo em `+0x48` (3 = texto largo) e o valor em `+0x40`. observado
+- Elemento 2D (stillframe): nome em `+1`, visível em `+0x44A`, x/y em `+0x410`/`+0x414`, largura/altura em `+0x420`/`+0x428`, grupo no bit 5 de `+0x11C`. observado (`0x4D1130`, `0x4D4A30`, `0x4CE440`)
+- `0x4D1130` só enfileira o elemento; o desenho sai na fila do fim de `0x4D4A30`. Mudar x/y de um elemento durante o grupo 0 de cada passada muda só aquele olho. [hipótese]
+- A mira é o elemento `aim_sf`, centrado (`game_aim_initialize`, bloco 3861). O ícone de ação (64x64, primeiro vértice em 511, 482) ainda não tem dono: a sonda abaixo lista os elementos visíveis.
+
+### Sonda (no `F11`, junto com o teste da camada)
+
+- `tr:   2d elemento`: cada elemento visível do grupo, com nome, posição e tamanho.
+- `texto:` (sempre, até 2000 linhas): cada `setText` com o nome do elemento e o texto.

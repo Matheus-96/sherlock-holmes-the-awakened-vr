@@ -443,6 +443,16 @@ GAME_DETOUR(RenderWorld, OnRenderWorld)
 GAME_DETOUR(RenderFlush, OnRenderFlush)
 GAME_DETOUR(EndAndPresent, OnEndAndPresent)
 
+// #40: 0x4CE440, setText de um elemento 2D a partir de uma variavel: thiscall (elemento em ECX), argumentos
+// (variavel, tamanho da fonte, nome da fonte), ret 0xC. A legenda do gameplay chega por aqui (Lua
+// quest_dialog_onPhraseStart -> image:setText).
+using SetTextFn = char(__fastcall*)(void* elem, void* edx, void* var, int size, const char* font);
+SetTextFn SetTextOrig = nullptr;
+char __fastcall SetTextHook(void* elem, void* edx, void* var, int size, const char* font) {
+    if (elem && var) probe::SetText(static_cast<const BYTE*>(elem), static_cast<const BYTE*>(var));
+    return SetTextOrig(elem, edx, var, size, font);
+}
+
 // #40: 0x4D4A30(ctx, grupo), stdcall (ret 8), sem registradores de entrada: desenha a interface 2D. O
 // grupo 1 vem antes da fila (composicao do pos-processo em tela cheia); o grupo 0 depois (mira, icone de
 // acao, legendas). So o grupo 0 vai para o plano a frente da cabeca.
@@ -450,6 +460,7 @@ using GuiFlushFn = char(__stdcall*)(void* ctx, int group);
 GuiFlushFn GuiFlushOrig = nullptr;
 char __stdcall GuiFlushHook(void* ctx, int group) {
     probe::FlushPart("gui", group & 0xFF);
+    probe::GuiElements(static_cast<const BYTE*>(ctx), group & 0xFF);
     const bool overlay = (group & 0xFF) == 0;
     if (overlay) hud::BeginOverlay();
     const char r = GuiFlushOrig(ctx, group);
@@ -641,6 +652,9 @@ const GameHook kGameHooks[] = {
     {"GuiFlush", 0x004D4A30,
      {0x83, 0xEC, 0x4C, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x58, 0x83, 0x7D, 0x40, 0x00, 0x56, 0x57, 0x0F},
      reinterpret_cast<void*>(GuiFlushHook), reinterpret_cast<void**>(&GuiFlushOrig)},
+    {"SetText", 0x004CE440,
+     {0x6A, 0xFF, 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7B, 0x62, 0x65, 0x00, 0x50, 0x8B, 0x44},
+     reinterpret_cast<void*>(SetTextHook), reinterpret_cast<void**>(&SetTextOrig)},
     {"QueueFlush", 0x004C7500,
      {0x83, 0xEC, 0x0C, 0x83, 0x7B, 0x2C, 0xFF, 0x0F, 0x84, 0xD6, 0x02, 0x00, 0x00, 0x8B, 0x43, 0x28},
      QueueFlushDetour, &QueueFlushOrig},
