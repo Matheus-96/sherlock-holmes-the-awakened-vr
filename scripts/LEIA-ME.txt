@@ -1,0 +1,34 @@
+Sherlock Holmes: The Awakened - mod VR (shvr)
+==============================================
+
+Mod VR para Sherlock Holmes: The Awakened (versao antiga, GOG), para Meta Quest 2 via Virtual Desktop
+(runtime OpenXR VDXR). Versao em desenvolvimento. O jogo nao esta incluido.
+
+Requisitos
+- Sherlock Holmes: The Awakened da GOG (o mod confere o game.exe; com outro exe, nao ativa os hooks).
+- NVIDIA PhysX System Software instalado (o jogo precisa dele, com ou sem o mod).
+- Virtual Desktop Streamer aberto e o Quest conectado antes de abrir o jogo (runtime OpenXR VDXR).
+- Controles Touch.
+
+Instalacao
+1. Extraia o zip na pasta do jogo (a que contem game.exe). Entram dinput8.dll (Ultimate ASI Loader),
+   shvr.asi e shvr.ini. Ao atualizar, isso sobrescreve o shvr.ini.
+2. Abra o jogo normalmente.
+3. Para desinstalar, apague dinput8.dll, shvr.asi e shvr.ini.
+
+Controles (mao principal = direita; [Controls] Hand=L troca)
+- Analogico esquerdo: andar. Clique: andar/correr.
+- Analogico direito: girar (suave; [Controls] Turn=snap para giro em passos).
+- Grip direito: interagir com o objeto mais perto da mao (o icone da mao aparece sobre ele).
+- Gatilho direito: clique nos menus. Nos menus, o raio do controle direito aponta o cursor.
+- A: inventario. B: botao secundario. X: dica. Y: documentos.
+- Menu (toque): menu principal. Segurar Menu 1 s: recentrar a vista e o painel.
+
+Teclado
+- F10: recentrar. F7: painel curvo/plano.
+
+Ajustes
+- Tudo fica no shvr.ini, com comentarios. Varias chaves valem com o jogo aberto (salvar o arquivo basta).
+- Problemas: o shvr.log, na pasta do jogo, mostra o que o mod fez.
+
+Licencas de terceiros em shvr-licencas\.

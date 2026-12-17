@@ -122,4 +122,41 @@ inline void HudPlane(const float t[4], const float off[3], float dist, float hal
     c[1] = (-2 * off[1] / depth - (t[2] + t[3])) / h;
 }
 
+// Raio (origem o, direcao d, em LOCAL) contra o painel do OpenXR (#40). "panel" e a pose da camada: o
+// centro do quad, ou o eixo do cilindro (OpenXR: o cilindro fica em volta do eixo Y da pose, com o
+// centro da imagem em -Z). width = largura do quad, ou do arco; height = altura. uv: 0..1 da esquerda
+// e de cima. false = nao acerta o painel (atras, paralelo, fora da imagem).
+inline bool RayPanel(const float o[3], const float d[3], const Pose& panel, bool cylinder, float radius,
+                     float width, float height, float uv[2]) {
+    const float inv[4] = {-panel.q[0], -panel.q[1], -panel.q[2], panel.q[3]};
+    const float rel[3] = {o[0] - panel.p[0], o[1] - panel.p[1], o[2] - panel.p[2]};
+    float lo[3], ld[3];
+    Rotate(inv, rel, lo);
+    Rotate(inv, d, ld);
+    float x, y;
+    if (cylinder) {
+        // x^2 + z^2 = r^2; de dentro, o acerto a frente e a raiz maior
+        const float a = ld[0] * ld[0] + ld[2] * ld[2];
+        if (a < 1e-8f) return false;
+        const float b = 2 * (lo[0] * ld[0] + lo[2] * ld[2]);
+        const float c = lo[0] * lo[0] + lo[2] * lo[2] - radius * radius;
+        const float disc = b * b - 4 * a * c;
+        if (disc < 0) return false;
+        const float t = (-b + std::sqrt(disc)) / (2 * a);
+        if (t <= 0) return false;
+        const float hx = lo[0] + t * ld[0], hz = lo[2] + t * ld[2];
+        x = std::atan2(hx, -hz) * radius;  // comprimento do arco a partir do centro
+        y = lo[1] + t * ld[1];
+    } else {
+        if (ld[2] > -1e-6f) return false;  // o quad olha para +Z: o raio tem de ir para -Z
+        const float t = -lo[2] / ld[2];
+        if (t <= 0) return false;
+        x = lo[0] + t * ld[0];
+        y = lo[1] + t * ld[1];
+    }
+    uv[0] = 0.5f + x / width;
+    uv[1] = 0.5f - y / height;
+    return uv[0] >= 0 && uv[0] <= 1 && uv[1] >= 0 && uv[1] <= 1;
+}
+
 }  // namespace headmath

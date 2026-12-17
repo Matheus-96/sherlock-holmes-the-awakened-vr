@@ -148,7 +148,6 @@ int main() {
         Check("camada 2D sem olho deslocado e o proprio jogo", got, id, 4);
     }
 
-    std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
     // andar: a direcao do passo gira como a vista (frente = -tras)
     Pose yawOnly;
     YawQuat(0.5f, yawOnly.q);
@@ -161,5 +160,44 @@ int main() {
     TurnVector(side, 0.5f);
     Check("passo lateral gira junto", side, out, 3);
 
+    // ponteiro no painel (#40)
+    {
+        Pose quad;
+        quad.p[0] = 0, quad.p[1] = 1, quad.p[2] = -2;
+        const float o[3] = {0, 1, 0}, ahead[3] = {0, 0, -1};
+        float uv[2];
+        const float center[2] = {0.5f, 0.5f};
+        const bool hit = RayPanel(o, ahead, quad, false, 2, 2.4f, 1.8f, uv);
+        Check("quad: raio reto acerta o centro", uv, center, hit ? 2 : 0);
+        if (!hit) ++g_failed, std::printf("FALHOU quad sem acerto\n");
+        // ponto alvo: canto de cima a direita (u 0.75, v 0.25) = x 0.6, y +0.45
+        const float to[3] = {0.6f, 0.45f, -2};
+        const float want[2] = {0.75f, 0.25f};
+        RayPanel(o, to, quad, false, 2, 2.4f, 1.8f, uv);
+        Check("quad: canto", uv, want, 2);
+        const float back[3] = {0, 0, 1};
+        if (RayPanel(o, back, quad, false, 2, 2.4f, 1.8f, uv)) ++g_failed, std::printf("FALHOU quad atras\n");
+        // quad girado 90 graus (a frente em -X)
+        Pose turned = quad;
+        YawQuat(90 * kDeg, turned.q);
+        turned.p[0] = -2, turned.p[2] = 0;
+        const float left[3] = {-1, 0, 0};
+        RayPanel(o, left, turned, false, 2, 2.4f, 1.8f, uv);
+        Check("quad girado: centro", uv, center, 2);
+        // cilindro: eixo em (0,1,0), raio 2; raio a 15 graus para a direita, do eixo
+        Pose axis;
+        axis.p[1] = 1;
+        const float arc = 2.4f;  // largura do arco
+        const float a15[3] = {std::sin(15 * kDeg), 0, -std::cos(15 * kDeg)};
+        RayPanel(o, a15, axis, true, 2, arc, 1.8f, uv);
+        const float wantCyl[2] = {0.5f + 15 * kDeg * 2 / arc, 0.5f};
+        Check("cilindro: angulo vira u", uv, wantCyl, 2);
+        // de um ponto fora do eixo (a mao 30 cm a direita e 20 cm abaixo), mirando no centro do arco
+        const float hand[3] = {0.3f, 0.8f, 0}, toCenter[3] = {-0.3f, 0.2f, -2};
+        RayPanel(hand, toCenter, axis, true, 2, arc, 1.8f, uv);
+        Check("cilindro: mao fora do eixo acerta o centro", uv, center, 2);
+    }
+
+    std::printf(g_failed ? "%d falhas\n" : "ok\n", g_failed);
     return g_failed != 0;
 }

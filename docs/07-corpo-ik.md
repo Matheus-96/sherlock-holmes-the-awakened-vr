@@ -737,3 +737,5 @@ Primeiro só log; as chaves B–D abaixo mudam o jogo e ficam desligadas até al
 5. Sair pelo menu.
 
 Instalação: o `shvr.asi` é um só na pasta do jogo, e a sessão de 5.2 usa outro build. Ordem a combinar com o usuário.
+
+- 2026-12-16: `Show=1` e `ArmIK=1` viraram o padrão do `shvr.ini` (braços aprovados no headset), para a primeira release.

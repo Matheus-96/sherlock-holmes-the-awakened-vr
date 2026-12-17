@@ -97,3 +97,39 @@ Confiança: **observado** / **[hipótese]** / [relato] (dito pelo usuário).
 - Legenda solta no mundo e ícone sobre o item: o usuário aprovou ("tudo funcionando perfeito"). observado
 - Ao usar um item apareceu o retângulo: algo de tela cheia no grupo 0 encolhido pelo plano. O log não diz qual elemento (sem `F11`). observado
 - Correção: se algum elemento visível do grupo 0 cobre quase a tela toda (largura ≥ 900, altura ≥ 650, no canto), o plano fica desligado naquela passada. O elemento cobre a vista inteira, como no jogo, e o ícone e a mira ficam onde o jogo pôs enquanto ele estiver visível. Log: `hud: tela cheia "<nome>"` na primeira vez e `tela-cheia=N` na linha `hud:`. [hipótese: o retângulo é um elemento; se for um desenho sem elemento, o log não mostra o nome]
+
+## Ponteiro do controle nos menus (implementação, NÃO testada no headset)
+
+### Leitura estática
+
+- O cursor dos menus é um objeto em `[[0x7DA290]+8]`. O leitor de entrada `0x4136A0` passa a ele os eixos do mouse por `0x426320`: soma `dx * escala` em `+8` (x) e `dy * escala` em `+0xC` (y). A escala está em `[+4]` (dois floats). Depois, `0x426230` prende a posição entre `+0x10/+0x14` (mínimo) e `+0x18/+0x1C` (máximo). O byte `+0` liga tudo. observado (estático)
+- `EBP+0x20` (`0x413420`) é o outro acumulador, com a flag de inverter: é a vista do gameplay, não o cursor. [hipótese]
+- O espaço das coordenadas (tela virtual 1024x768 ou backbuffer) ainda não foi medido. O log `cursor:` mostra os limites.
+
+### Como funciona
+
+- A thread XR lê a pose `aim` de cada controle e cruza o raio com o painel: quad ou cilindro (`headmath::RayPanel`, testado em `tools/headtest`). Publica `uv` (0..1 da imagem) só quando o painel está na tela.
+- No leitor do mouse (`GetDeviceData`), fora do gameplay e com o raio da mão principal no painel, o mod escreve a posição do cursor: `mínimo + uv * (máximo − mínimo)`. Com o raio fora do painel, vale o analógico, como antes.
+- O clique continua sendo o gatilho (`PrimaryTrigger=menu:special0`).
+- Chave: `[Controls] Pointer=1` (0 = só o analógico).
+- Log `cursor:` (por segundo, quando muda): ligado, posição, limites, escala, modo e quantas escritas o ponteiro fez.
+- [hipótese] O realce dos botões talvez só mude com evento de movimento do mouse. Se ficar atrasado, a saída é injetar `(alvo − posição) / escala` como mouse relativo.
+
+### Roteiro no headset
+
+Em cada tela: apontar o controle principal para dois ou três botões e clicar com o gatilho. O cursor do jogo vai para onde o raio aponta? O botão acende ao passar por cima?
+
+1. Menu principal e Options.
+2. Pausa durante o gameplay (`Esc` / Menu).
+3. Inventário: escolher e usar um item.
+4. Documentos e mapa.
+5. Inspeção de um objeto, se aparecer.
+6. Um minigame, se aparecer.
+7. Apontar para fora do painel e mexer o analógico: o cursor anda pelo analógico?
+
+### Sessão no headset (2026-12-16, 22:29–22:33)
+
+- O cursor é o objeto lido estaticamente: limites (0 0)-(1024 768), escala 0,8, `on=1` nos menus e `on=0` no gameplay. O ponteiro moveu o cursor (`ponteiro=72` escritas/s, uv coerente com a posição). observado
+- O cursor tremia muito. Correção: filtro "1 euro" em u e v na thread XR. `[Controls] PointerSmoothCentiHz=100` (corte parado, 1 Hz) e `PointerBeta=4` (o corte sobe com a velocidade). Lidos ao abrir o jogo.
+- Os ícones voltaram a ficar ruins: a lista de `ctx+0x38` tem os dois grupos, e a busca de tela cheia pegava `hdr_effect_bloom` e `hdr_effect_depth_of_field` (grupo 1, sempre visíveis), desligando o plano. Correção: a busca considera só o grupo 0 (bit 5 de `+0x11C` zerado). observado
+- Elemento de tela cheia do grupo 0 visto: `dialog_fade_sf` (0 0 1024x768), o escurecimento. observado
