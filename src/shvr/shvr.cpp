@@ -411,6 +411,13 @@ void __cdecl OnRenderWorld(const Regs* r) {
 }
 EVENT_HANDLER(RenderFlush)
 EVENT_HANDLER(EndAndPresent)
+// #40, sonda: partes do RenderFlush. 0x4D4A30(ctx, grupo) desenha a interface 2D (grupo 1 antes da fila,
+// 0 depois; argumentos na pilha, acima do retorno); 0x4C7500 descarrega a fila de desenho.
+void __cdecl OnGuiFlush(const Regs* r) {
+    const DWORD* stack = &r->ret;
+    probe::FlushPart("gui", stack[2] & 0xFF);
+}
+void __cdecl OnQueueFlush(const Regs* r) { probe::FlushPart("fila", r->ebx); }
 
 // As funcoes do jogo usam convencao propria (this em EAX): o detour preserva todos os
 // registradores e segue para o trampolim.
@@ -438,6 +445,8 @@ GAME_DETOUR(RenderShadow, OnRenderShadow)
 GAME_DETOUR(RenderWorld, OnRenderWorld)
 GAME_DETOUR(RenderFlush, OnRenderFlush)
 GAME_DETOUR(EndAndPresent, OnEndAndPresent)
+GAME_DETOUR(GuiFlush, OnGuiFlush)
+GAME_DETOUR(QueueFlush, OnQueueFlush)
 
 // ---------------------------------------------------------------- estereo (#38)
 // Chamadas ao jogo com as convencoes dele: RenderFrame recebe o RenderCore em EAX; CamSet recebe a
@@ -618,6 +627,12 @@ const GameHook kGameHooks[] = {
     {"EndAndPresent", 0x0043B0A0,
      {0x83, 0xEC, 0x10, 0x57, 0x8B, 0xF8, 0x83, 0xBF, 0xB0, 0x04, 0x00, 0x00, 0x00, 0x74, 0x2A, 0x8B},
      EndAndPresentDetour, &EndAndPresentOrig},
+    {"GuiFlush", 0x004D4A30,
+     {0x83, 0xEC, 0x4C, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x58, 0x83, 0x7D, 0x40, 0x00, 0x56, 0x57, 0x0F},
+     GuiFlushDetour, &GuiFlushOrig},
+    {"QueueFlush", 0x004C7500,
+     {0x83, 0xEC, 0x0C, 0x83, 0x7B, 0x2C, 0xFF, 0x0F, 0x84, 0xD6, 0x02, 0x00, 0x00, 0x8B, 0x43, 0x28},
+     QueueFlushDetour, &QueueFlushOrig},
 };
 
 // Encerra o OpenXR enquanto as threads ainda existem (no DLL_PROCESS_DETACH ja seria tarde).
@@ -780,7 +795,7 @@ HRESULT STDMETHODCALLTYPE hkSetTransform(IDirect3DDevice9* d, D3DTRANSFORMSTATET
     else if (t == D3DTS_PROJECTION) Count(kSetProj);
     else if (t == D3DTS_WORLD) Count(kSetWorld);
     if (m) SampleTransform(t, *m);
-    probe::Transform(t);
+    probe::Transform(t, m);
     return oSetTransform(d, t, m);
 }
 HRESULT STDMETHODCALLTYPE hkSetVsConst(IDirect3DDevice9* d, UINT reg, const float* v, UINT n) {

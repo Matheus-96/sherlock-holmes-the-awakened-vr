@@ -10,6 +10,7 @@ void HookDevice(IDirect3DDevice9* dev);        // hooks de desenho e alvo de ren
 void Event(const char* name, DWORD eax, DWORD ret);  // funcao do jogo chamada
 void CamSet(const BYTE* cam, DWORD ret);
 void VsConstants(UINT reg, const float* v, UINT count);
-void Transform(D3DTRANSFORMSTATETYPE t);
+void Transform(D3DTRANSFORMSTATETYPE t, const D3DMATRIX* m);
+void FlushPart(const char* name, DWORD arg);  // #40: partes do RenderFlush (camada 2D)
 void OnPresent();                              // fim do quadro
 }  // namespace probe
